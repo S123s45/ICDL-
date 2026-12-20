@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { ImagePlus, Lock, Plus, ShieldCheck, Trash2, Upload, UserCheck, Users } from 'lucide-react';
+import { CloudUpload, Download, ImagePlus, Lock, Plus, ShieldCheck, Trash2, Upload, UserCheck, Users, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { downloadStandaloneIndexHtml } from '../services/htmlExporter';
 import { UserProfile, UserRole } from '../types/icdl';
 import { AVATAR_PRESETS, formatPersianDate, resizeAvatarImageFile } from '../utils/assets';
 import { ProfileAvatar, PWAInstallButton, ResilientImage } from './CommonUI';
+import { GoogleDriveExportCard } from './GoogleDriveExportCard';
 import { HumanAvatarSvg } from './VisualDiagrams';
 
 export const ProfileGate: React.FC = () => {
@@ -20,6 +22,7 @@ export const ProfileGate: React.FC = () => {
   const [newPin, setNewPin] = useState('');
   const [formError, setFormError] = useState('');
   const [importMessage, setImportMessage] = useState('');
+  const [showExportModal, setShowExportModal] = useState(false);
 
   const handleSelectProfile = async (profile: UserProfile) => {
     setPinError('');
@@ -96,13 +99,22 @@ export const ProfileGate: React.FC = () => {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <a
-              href="/ICDL-Academy-Offline.html"
-              download="ICDL-Academy-Offline.html"
+            <button
+              type="button"
+              onClick={() => void downloadStandaloneIndexHtml('index.html')}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-900 transition hover:bg-sky-100 whitespace-nowrap shrink-0 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200 dark:hover:bg-sky-900/60"
             >
-              <span>دانلود تک‌فایل آفلاین (HTML)</span>
-            </a>
+              <Download className="h-3.5 w-3.5" />
+              <span>دانلود index.html</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowExportModal(true)}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-900 transition hover:bg-emerald-100 whitespace-nowrap shrink-0 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200 dark:hover:bg-emerald-900/60"
+            >
+              <CloudUpload className="h-3.5 w-3.5" />
+              <span>ذخیره در Google Drive</span>
+            </button>
             <PWAInstallButton variant="compact" />
           </div>
         </header>
@@ -386,6 +398,27 @@ export const ProfileGate: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {showExportModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4">
+          <div className="my-auto w-full max-w-2xl rounded-2xl border border-slate-200 bg-slate-50 p-4 shadow-2xl dark:border-slate-800 dark:bg-slate-950">
+            <div className="mb-3 flex items-center justify-between gap-3 px-1">
+              <span className="text-sm font-bold text-slate-900 dark:text-white">
+                خروجی فایل index.html و ذخیره در Google Drive
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowExportModal(false)}
+                aria-label="بستن پنجره خروجی"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-800"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <GoogleDriveExportCard />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

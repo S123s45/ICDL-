@@ -23,6 +23,7 @@ import { downloadTextFile } from '../services/fileVault';
 import { AVATAR_PRESETS, resizeAvatarImageFile, toPersianDigits } from '../utils/assets';
 import { APP_RELEASE_DATE, APP_RELEASE_NOTES, OFFICIAL_SHARED_URL } from '../utils/version';
 import { ProfileAvatar, PWAInstallButton } from './CommonUI';
+import { GoogleDriveExportCard } from './GoogleDriveExportCard';
 import { HumanAvatarSvg } from './VisualDiagrams';
 
 export const SettingsAndGuideView: React.FC = () => {
@@ -577,24 +578,18 @@ export const SettingsAndGuideView: React.FC = () => {
         )}
       </section>
 
-      {/* Complete Persian Install, Offline HTML & Android APK Packaging Guide */}
+      {/* Complete Persian Install, Offline index.html, Google Drive & Android APK Guide */}
+      <GoogleDriveExportCard />
+
       <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
           <div>
             <h2 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
               <Smartphone className="h-5 w-5 text-sky-700 dark:text-sky-400" />
-              <span>خروجی فایل HTML آفلاین، نصب موبایل و تبدیل به فایل APK اندروید</span>
+              <span>نصب روی موبایل (PWA) و تبدیل به فایل APK اندروید</span>
             </h2>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <a
-              href="/ICDL-Academy-Offline.html"
-              download="ICDL-Academy-Offline.html"
-              className="inline-flex items-center justify-center gap-2 rounded-lg border border-sky-300 bg-sky-50 px-4 py-2.5 text-xs font-medium text-sky-900 transition hover:bg-sky-100 whitespace-nowrap shrink-0 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200 dark:hover:bg-sky-900/60"
-            >
-              <Download className="h-4 w-4" />
-              <span>دانلود فایل HTML آفلاین</span>
-            </a>
             <button
               type="button"
               onClick={handleDownloadCapacitorConfig}
