@@ -1,0 +1,6 @@
+{
+  "name": "آکادمی خانگی ICDL",
+  "description": "سامانه جامع آموزش، تمرین عملی و آزمون مهارت‌های هفت‌گانه ICDL ویژه استفاده شخصی و خانوادگی با پشتیبانی آفلاین و قابلیت نصب روی موبایل و دسکتاپ",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

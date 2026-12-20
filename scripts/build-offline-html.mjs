@@ -1,0 +1,51 @@
+import * as esbuild from 'esbuild';
+import fs from 'fs';
+import path from 'path';
+
+const rootDir = process.cwd();
+const distAssetsDir = path.join(rootDir, 'dist', 'assets');
+
+// 1. Read compiled Tailwind CSS from Vite build
+const cssFile = fs.readdirSync(distAssetsDir).find((f) => f.endsWith('.css'));
+if (!cssFile) {
+  throw new Error('Compiled CSS not found in dist/assets. Run vite build first.');
+}
+const cssContent = fs.readFileSync(path.join(distAssetsDir, cssFile), 'utf8');
+
+// 2. Bundle React app as a single file://-compatible IIFE script via esbuild
+const result = await esbuild.build({
+  entryPoints: [path.join(rootDir, 'src', 'offline-main.tsx')],
+  bundle: true,
+  minify: true,
+  format: 'iife',
+  jsx: 'automatic',
+  target: ['es2020'],
+  write: false,
+  define: {
+    'process.env.NODE_ENV': '"production"',
+  },
+});
+
+const jsContent = result.outputFiles[0].text.replace(/<\/script>/gi, '<\\/script>');
+
+const html = `<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>آکادمی خانگی ICDL (نسخه کامل تک‌فایل آفلاین)</title>
+    <style>
+      ${cssContent}
+      body { font-family: 'Vazirmatn', Tahoma, system-ui, -apple-system, 'Segoe UI', sans-serif; }
+    </style>
+  </head>
+  <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased">
+    <div id="root"></div>
+    <script>${jsContent}</script>
+  </body>
+</html>
+`;
+
+fs.writeFileSync(path.join(rootDir, 'public', 'ICDL-Academy-Offline.html'), html, 'utf8');
+const kb = (Buffer.byteLength(html, 'utf8') / 1024).toFixed(1);
+console.log(`Built public/ICDL-Academy-Offline.html (${kb} KB) successfully.`);
