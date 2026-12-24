@@ -15,6 +15,7 @@ export type NavSection =
   | 'dashboard'
   | 'modules'
   | 'lessons'
+  | 'bookmarks-notes'
   | 'videos'
   | 'exercises'
   | 'shortcuts'
@@ -43,6 +44,7 @@ export interface LessonMiniQuestion {
   options: [string, string, string, string];
   correctIndex: number;
   explanation: string;
+  wrongOptionsReasons?: string[];
 }
 
 export type LessonVisualKey =
@@ -53,6 +55,10 @@ export type LessonVisualKey =
   | 'cpu'
   | 'ram'
   | 'storage'
+  | 'ssd-nvme'
+  | 'motherboard'
+  | 'power-supply'
+  | 'ports'
   | 'keyboard-mouse'
   | 'monitor-printer'
   | 'windows-desktop'
@@ -62,6 +68,8 @@ export type LessonVisualKey =
   | 'powerpoint-slide'
   | 'access-db'
   | 'cloud-security';
+
+export const MAX_VIDEOS_PER_LESSON = 20;
 
 export interface Lesson {
   id: string;
@@ -78,7 +86,9 @@ export interface Lesson {
   steps: LessonStep[];
   visualCaption: string;
   visualImageKey: LessonVisualKey;
+  customImageDataUrl?: string;
   videoId?: string;
+  videos?: VideoResource[];
   exerciseId?: string;
   realWorldExample: {
     title: string;
@@ -112,16 +122,25 @@ export interface VideoResource {
   id: string;
   moduleId: SkillModuleId;
   lessonId?: string;
+  orderIndex?: number;
   title: string;
   channelName: string;
   provider: 'YouTube' | 'Aparat' | 'Microsoft Learn' | 'Other';
   description: string;
   englishOverview?: string;
   offlinePersianTranslation?: string;
+  transcriptParagraphs?: string[];
   duration: string;
   level: DifficultyLevel;
   topic: string;
   url: string;
+  aparatUrl?: string;
+  youtubeUrl?: string;
+  directDownloadUrl?: string;
+  fileBlobId?: string;
+  subtitleBlobId?: string;
+  subtitleFileName?: string;
+  subtitleText?: string;
   isEmbeddableVideo: boolean;
   thumbnailKey: LessonVisualKey;
   isUserAdded?: boolean;
@@ -163,6 +182,7 @@ export interface MCQQuestion {
   options: [string, string, string, string];
   correctIndex: number;
   explanation: string;
+  wrongOptionsReasons?: string[];
 }
 
 export interface WrittenQuestion {
@@ -357,6 +377,8 @@ export interface UserLearningRecord {
   completedExerciseIds: string[];
   watchedVideoIds: string[];
   offlineCachedMediaIds?: string[];
+  bookmarkedLessonIds?: string[];
+  lessonNotes?: Record<string, { text: string; updatedAt: string }>;
   mcqAttempts: MCQExamAttempt[];
   activeMcqDraft?: {
     moduleId: SkillModuleId | 'all';
@@ -383,4 +405,8 @@ export interface CurriculumConfig {
   finalExamPassingScore: number;
   finalExamMcqCount: number;
   requireAllLessonsForFinal: boolean;
+  adminPasscodeHash?: string;
+  contentUpdateUrl?: string;
+  remoteHtmlUrl?: string;
+  remoteHtmlVersion?: string;
 }

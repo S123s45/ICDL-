@@ -1,6 +1,6 @@
 {
   "appId": "ir.icdl.homeacademy",
-  "appName": "آکادمی خانگی ICDL",
+  "appName": "آکادمی هوشمند ICDL",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"

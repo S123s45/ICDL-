@@ -1,10 +1,20 @@
-import React, { useState } from 'react';
-import { Download, Monitor, WifiOff, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, Download, User, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { getFileFromVault, saveRemoteUrlToVault } from '../services/fileVault';
 import { LessonVisualKey } from '../types/icdl';
-import { AVATAR_PRESETS, GENERATED_IMAGES, GeneratedImageKey } from '../utils/assets';
-import { HumanAvatarSvg, LessonHardwareDiagram } from './VisualDiagrams';
+import {
+  AVATAR_PRESETS,
+  cacheAvatarAsBase64,
+  GENERATED_IMAGES,
+  GeneratedImageKey,
+  getCachedAvatarDataUrl,
+  HumanAvatarPreset,
+  precacheAllAvatars,
+  REAL_HARDWARE_PHOTOS,
+} from '../utils/assets';
+import { LessonHardwareDiagram } from './VisualDiagrams';
 
 export const Card: React.FC<{ className?: string; children: React.ReactNode }> = ({
   className = '',
@@ -90,7 +100,7 @@ export const PWAInstallButton: React.FC<{ variant?: 'compact' | 'full' }> = ({ v
                 <ol className="list-decimal space-y-2 pr-5">
                   <li>در نوار پایین مرورگر Safari دکمه اشتراک‌گذاری (Share) را لمس کنید.</li>
                   <li>به پایین پیمایش کرده و گزینه «Add to Home Screen» را انتخاب نمایید.</li>
-                  <li>دکمه Add را بزنید تا آیکون آکادمی خانگی ICDL روی صفحه اصلی قرار گیرد.</li>
+                  <li>دکمه Add را بزنید تا آیکون آکادمی هوشمند ICDL روی صفحه اصلی قرار گیرد.</li>
                 </ol>
               ) : (
                 <>
@@ -135,45 +145,241 @@ export const OfflineBanner: React.FC = () => {
   );
 };
 
+export const OfflineCachedBadge: React.FC<{ className?: string }> = ({ className = '' }) => (
+  <span
+    className={`inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:border-emerald-800/80 dark:bg-emerald-950/50 dark:text-emerald-300 shrink-0 ${className}`}
+  >
+    <span>✅ ذخیره شده در حافظه آفلاین</span>
+  </span>
+);
+
 export const ResilientImage: React.FC<{
   imageKey: LessonVisualKey;
+  customImageUrl?: string;
   alt: string;
   className?: string;
-}> = ({ imageKey, alt, className = '' }) => {
-  const [failed, setFailed] = useState(false);
+}> = ({ imageKey, customImageUrl, alt, className = '' }) => {
+  const isOnline = useOnlineStatus();
+  const [customFailed, setCustomFailed] = useState(false);
+  const [hwPhotoFailed, setHwPhotoFailed] = useState(false);
+  const [genFailed, setGenFailed] = useState(false);
+  const [showSchematicToggle, setShowSchematicToggle] = useState(false);
+  const [cachedHwBlobUrl, setCachedHwBlobUrl] = useState<string | null>(null);
 
-  const isHardwareSvgKey = !(imageKey in GENERATED_IMAGES);
-  if (isHardwareSvgKey) {
+  const realPhoto = REAL_HARDWARE_PHOTOS[imageKey];
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl: string | null = null;
+    setCachedHwBlobUrl(null);
+    setHwPhotoFailed(false);
+
+    if (!realPhoto || customImageUrl) {
+      return () => {
+        active = false;
+      };
+    }
+
+    const cacheId = `img_cache_${imageKey}`;
+    void getFileFromVault(cacheId).then(async (stored) => {
+      if (!active) return;
+      if (stored) {
+        createdUrl = URL.createObjectURL(stored.blob);
+        setCachedHwBlobUrl(createdUrl);
+        return;
+      }
+      if (isOnline) {
+        const res = await saveRemoteUrlToVault(cacheId, realPhoto.url, `${imageKey}.jpg`, 'image/jpeg');
+        if (active && res.ok) {
+          const cached = await getFileFromVault(cacheId);
+          if (active && cached) {
+            createdUrl = URL.createObjectURL(cached.blob);
+            setCachedHwBlobUrl(createdUrl);
+          }
+        }
+      }
+    });
+
+    return () => {
+      active = false;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [imageKey, customImageUrl, isOnline, realPhoto?.url]);
+
+  if (customImageUrl && !customFailed) {
     return (
-      <div className={`w-full overflow-hidden bg-slate-50 dark:bg-slate-950 p-2 ${className}`}>
-        <LessonHardwareDiagram visualKey={imageKey} caption={alt} />
+      <img
+        src={customImageUrl}
+        alt={alt}
+        onError={() => setCustomFailed(true)}
+        className={`w-full object-contain bg-slate-100 dark:bg-slate-950 ${className}`}
+      />
+    );
+  }
+
+  const effectiveHwPhotoUrl = cachedHwBlobUrl || (isOnline ? realPhoto?.url : undefined);
+  if (realPhoto && effectiveHwPhotoUrl && !hwPhotoFailed && !showSchematicToggle) {
+    return (
+      <div className="w-full bg-slate-950">
+        <img
+          src={effectiveHwPhotoUrl}
+          alt={alt}
+          referrerPolicy="no-referrer"
+          onError={() => setHwPhotoFailed(true)}
+          className={`w-full object-contain bg-slate-900 ${className}`}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-900 px-3 py-1.5 text-[11px] text-slate-300">
+          <span className="inline-flex items-center gap-1.5">
+            <span>عکس واقعی قطعه: {realPhoto.credit}</span>
+            {cachedHwBlobUrl && (
+              <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
+                <CheckCircle2 className="h-3 w-3" />
+                آفلاین
+              </span>
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowSchematicToggle(true)}
+            className="text-sky-400 hover:underline font-medium"
+          >
+            نمایش نقشه برچسب‌دار فارسی
+          </button>
+        </div>
       </div>
     );
   }
 
-  if (failed) {
+  if (imageKey in GENERATED_IMAGES && !genFailed) {
+    return (
+      <img
+        src={GENERATED_IMAGES[imageKey as GeneratedImageKey]}
+        alt={alt}
+        onError={() => setGenFailed(true)}
+        className={className}
+      />
+    );
+  }
+
+  return (
+    <div className={`w-full overflow-hidden bg-slate-50 dark:bg-slate-950 p-2 ${className}`}>
+      {realPhoto && showSchematicToggle && effectiveHwPhotoUrl && !hwPhotoFailed && (
+        <div className="mb-2 flex justify-end">
+          <button
+            type="button"
+            onClick={() => setShowSchematicToggle(false)}
+            className="text-[11px] font-medium text-sky-700 dark:text-sky-400 hover:underline"
+          >
+            بازگشت به عکس واقعی قطعه
+          </button>
+        </div>
+      )}
+      <LessonHardwareDiagram visualKey={imageKey} caption={alt} />
+    </div>
+  );
+};
+
+export const DiceBearAvatar: React.FC<{
+  preset: HumanAvatarPreset;
+  alt?: string;
+  className?: string;
+}> = ({ preset, alt, className = 'h-full w-full' }) => {
+  const [cachedSrc, setCachedSrc] = useState<string | null>(() => getCachedAvatarDataUrl(preset));
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const existing = getCachedAvatarDataUrl(preset);
+    setCachedSrc(existing);
+    setImgFailed(false);
+
+    precacheAllAvatars();
+
+    if (!existing) {
+      void cacheAvatarAsBase64(preset).then((dataUrl) => {
+        if (active && dataUrl) {
+          setCachedSrc(dataUrl);
+          setImgFailed(false);
+        }
+      });
+    }
+
+    const handleOnline = () => {
+      void cacheAvatarAsBase64(preset).then((dataUrl) => {
+        if (active && dataUrl) {
+          setCachedSrc(dataUrl);
+          setImgFailed(false);
+        } else if (active) {
+          setImgFailed(false);
+        }
+      });
+    };
+
+    window.addEventListener('online', handleOnline);
+    return () => {
+      active = false;
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [preset]);
+
+  const effectiveSrc = cachedSrc || preset.avatarUrl;
+
+  if (!cachedSrc && imgFailed) {
     return (
       <div
-        className={`flex flex-col items-center justify-center bg-gradient-to-br from-sky-50 via-slate-100 to-slate-200 px-4 text-slate-600 dark:from-slate-800 dark:via-slate-900 dark:to-slate-950 dark:text-slate-300 ${className}`}
+        role="img"
+        aria-label={alt || preset.label}
+        className={`flex items-center justify-center rounded-full ${className}`}
+        style={{ background: `linear-gradient(135deg, ${preset.bgFrom}, ${preset.bgTo})` }}
       >
-        <div className="mb-2 flex h-12 w-12 items-center justify-center rounded-xl border border-sky-200 bg-white/90 text-sky-700 dark:border-sky-800 dark:bg-slate-800 dark:text-sky-400">
-          <Monitor className="h-6 w-6" />
-        </div>
-        <span className="max-w-xs text-center text-xs font-medium leading-5">{alt}</span>
+        <User className="h-1/2 w-1/2 text-slate-600" />
       </div>
     );
   }
 
   return (
     <img
-      src={GENERATED_IMAGES[imageKey as GeneratedImageKey]}
-      alt={alt}
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      className={className}
+      src={effectiveSrc}
+      alt={alt || preset.label}
+      loading="eager"
+      decoding="async"
+      onLoad={() => {
+        if (!cachedSrc) {
+          void cacheAvatarAsBase64(preset).then((dataUrl) => {
+            if (dataUrl) setCachedSrc(dataUrl);
+          });
+        }
+      }}
+      onError={() => setImgFailed(true)}
+      className={`block object-cover object-[top_center] ${className}`}
+      style={{ background: `linear-gradient(135deg, ${preset.bgFrom}, ${preset.bgTo})` }}
     />
   );
 };
+
+export const OfflineTranslateButton: React.FC<{
+  isTranslated: boolean;
+  onToggle: () => void;
+  compact?: boolean;
+  className?: string;
+}> = ({ isTranslated, onToggle, compact = false, className = '' }) => (
+  <button
+    type="button"
+    onClick={onToggle}
+    aria-pressed={isTranslated}
+    className={`inline-flex items-center gap-1.5 rounded-lg border font-semibold transition whitespace-nowrap shrink-0 ${
+      compact ? 'min-h-[30px] px-2.5 py-1 text-[11px]' : 'min-h-[36px] px-3 py-1.5 text-xs'
+    } ${
+      isTranslated
+        ? 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200 dark:hover:bg-emerald-900/60'
+        : 'border-sky-300 bg-sky-50 text-sky-900 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200 dark:hover:bg-sky-900/50'
+    } ${className}`}
+  >
+    <span>{isTranslated ? '🔁 بازگشت به متن اصلی انگلیسی' : '🌐 ترجمه آفلاین به فارسی'}</span>
+  </button>
+);
 
 export const ProfileAvatar: React.FC<{
   name: string;
@@ -194,7 +400,7 @@ export const ProfileAvatar: React.FC<{
       <img
         src={avatarDataUrl}
         alt={name}
-        className={`${dims} shrink-0 rounded-full object-cover border border-slate-300 dark:border-slate-700`}
+        className={`${dims} shrink-0 rounded-full object-cover object-[top_center] border border-slate-300 dark:border-slate-700`}
       />
     );
   }
@@ -204,7 +410,7 @@ export const ProfileAvatar: React.FC<{
       className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 dark:border-slate-700 ${dims}`}
       title={name}
     >
-      <HumanAvatarSvg preset={preset} className="w-full h-full" />
+      <DiceBearAvatar preset={preset} alt={name} className="w-full h-full" />
     </div>
   );
 };
@@ -220,5 +426,59 @@ export const ProgressBar: React.FC<{ percent: number; label?: string }> = ({ per
         />
       </div>
     </div>
+  );
+};
+
+export function normalizeSearchText(input: string): string {
+  return input
+    .replace(/ي/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/\u200c/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildPersianAwarePattern(query: string): RegExp | null {
+  const clean = query.trim();
+  if (!clean) return null;
+  const escaped = escapeRegExp(clean)
+    .replace(/[یي]/g, '[یي]')
+    .replace(/[کك]/g, '[کك]')
+    .replace(/\s+/g, '[\\s\\u200c]+');
+  try {
+    return new RegExp(`(${escaped})`, 'gi');
+  } catch {
+    return null;
+  }
+}
+
+export const HighlightText: React.FC<{ text: string; query?: string }> = ({ text, query }) => {
+  if (!query || !query.trim() || !text) return <>{text}</>;
+  const regex = buildPersianAwarePattern(query);
+  if (!regex) return <>{text}</>;
+
+  const parts = text.split(regex);
+  if (parts.length <= 1) return <>{text}</>;
+
+  return (
+    <>
+      {parts.map((part, idx) =>
+        idx % 2 === 1 ? (
+          <mark
+            key={idx}
+            className="rounded bg-amber-200 px-0.5 font-semibold text-slate-950 dark:bg-amber-400 dark:text-slate-950"
+          >
+            {part}
+          </mark>
+        ) : (
+          <React.Fragment key={idx}>{part}</React.Fragment>
+        )
+      )}
+    </>
   );
 };

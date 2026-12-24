@@ -7,25 +7,43 @@ import {
   CustomContentStore,
   deleteLearningRecord,
   FamilyBackupPayload,
+  getVideosForLesson,
   hashPin,
+  hydrateEmbeddedSeedVaultFiles,
   loadActiveProfileId,
   loadContentStore,
   loadFeedbackItems,
+  loadIsDeviceOwner,
   loadLearningRecord,
   loadProfiles,
+  normalizeMcqQuestions,
+  normalizeSkillModuleId,
+  normalizeWrittenQuestions,
   playFeedbackChime,
+  recordPublishedVersionMetadata,
+  removeCustomQuestionBackup,
   saveActiveProfileId,
   saveContentStore,
+  saveCustomQuestionsBackupFromStore,
   saveFeedbackItems,
+  saveIsDeviceOwner,
   saveLearningRecord,
   saveProfiles,
+  syncLessonsWithVideos,
+  upgradeLegacyVideoUrls,
+  upsertCustomQuestionBackup,
+  verifyAdminPasscode,
 } from '../services/storage';
-import { deleteVaultFile } from '../services/fileVault';
+import { deleteVaultFile, restoreVaultFilesFromSeed } from '../services/fileVault';
+import { lockCloudMasterKey, unlockCloudMasterKey } from '../services/cloudUpdate';
+import { bumpVersionString, compareSemver, getEffectiveAppVersion, normalizeReleaseNotes } from '../utils/version';
+import { DEFAULT_VIDEOS } from '../data/videosAndExercises';
 import {
   CurriculumConfig,
   FinalExamAttempt,
   Lesson,
   LibraryMediaItem,
+  MAX_VIDEOS_PER_LESSON,
   MCQExamAttempt,
   MCQQuestion,
   NavSection,
@@ -43,6 +61,10 @@ import {
   WrittenQuestion,
 } from '../types/icdl';
 
+const DEFAULT_VIDEO_MAP = new Map(DEFAULT_VIDEOS.map((v) => [v.id, v]));
+const upgradeVideoArray = (videos: VideoResource[]): VideoResource[] =>
+  videos.map((v) => upgradeLegacyVideoUrls(v, DEFAULT_VIDEO_MAP));
+
 interface AppContextValue {
   profiles: UserProfile[];
   activeProfile: UserProfile | null;
@@ -51,9 +73,16 @@ interface AppContextValue {
   activeSection: NavSection;
   selectedModuleId: SkillModuleId | null;
   selectedLessonId: string | null;
+  searchHighlightQuery: string;
+  selectedShortcutId: string | null;
+  selectedLibraryRequest: { tab: 'videos' | 'offline_media'; mediaId?: string; query?: string; tick: number } | null;
+  setSearchHighlightQuery: (query: string) => void;
   setActiveSection: (section: NavSection) => void;
   openModule: (moduleId: SkillModuleId) => void;
   openLesson: (lessonId: string) => void;
+  openLessonFromSearch: (lessonId: string, query: string) => void;
+  openShortcutFromSearch: (shortcutId: string, query: string) => void;
+  openLibraryMediaFromSearch: (mediaId: string, query: string) => void;
   loginProfile: (profileId: string, pin?: string) => Promise<{ ok: boolean; error?: string }>;
   logoutProfile: () => void;
   createProfile: (input: {
@@ -83,6 +112,8 @@ interface AppContextValue {
   updateSettings: (partial: Partial<UserSettings>) => void;
   resetMyProgressWithBackup: () => FamilyBackupPayload | null;
   markLessonComplete: (lessonId: string, quizScore: number) => void;
+  toggleLessonBookmark: (lessonId: string) => void;
+  saveLessonNote: (lessonId: string, noteText: string) => void;
   toggleExerciseStep: (exerciseId: string, stepIndex: number, totalSteps: number) => void;
   markVideoWatched: (videoId: string) => void;
   markLibraryMediaCachedOffline: (mediaId: string) => void;
@@ -95,7 +126,15 @@ interface AppContextValue {
   submitStudentFeedback: (category: StudentFeedbackItem['category'], message: string) => void;
   markFeedbackReviewed: (feedbackId: string, reviewed: boolean) => void;
   deleteFeedbackItem: (feedbackId: string) => void;
-  // Admin actions (strictly for admin/owner role)
+  // Owner / Admin session unlock & device lock
+  isDeviceOwner: boolean;
+  adminSessionUnlocked: boolean;
+  ownerAuthModalOpen: boolean;
+  openOwnerAuthModal: () => void;
+  closeOwnerAuthModal: () => void;
+  unlockAdminSession: (passcode: string) => Promise<boolean>;
+  lockAdminSession: () => void;
+  // Admin actions (strictly after owner password unlock)
   getAllFamilyRecords: () => Record<string, UserLearningRecord>;
   gradeWrittenSubmission: (
     targetProfileId: string,
@@ -111,7 +150,7 @@ interface AppContextValue {
     instructorFeedback: string
   ) => void;
   approveLearnerCertificate: (targetProfileId: string, approved: boolean) => void;
-  updateCurriculumConfig: (updates: Partial<CurriculumConfig>) => void;
+  updateCurriculumConfig: (updates: Partial<CurriculumConfig>, options?: { silent?: boolean }) => void;
   updateModule: (module: SkillModule) => void;
   upsertLesson: (lesson: Lesson) => void;
   deleteLesson: (lessonId: string) => void;
@@ -127,6 +166,13 @@ interface AppContextValue {
   exportMyBackup: () => FamilyBackupPayload | null;
   exportFullFamilyBackup: () => FamilyBackupPayload;
   exportContentUpdatePackage: () => FamilyBackupPayload;
+  applyContentUpdatePackage: (rawOrPayload: string | FamilyBackupPayload) => Promise<{
+    ok: boolean;
+    message: string;
+    newVersion?: string;
+    restoredMediaCount?: number;
+    releaseNotes?: string[];
+  }>;
   importBackupJson: (rawJson: string) => { ok: boolean; message: string };
   notify: (message: string, tone?: 'info' | 'success' | 'warn') => void;
   toast: { id: number; message: string; tone: 'info' | 'success' | 'warn' } | null;
@@ -158,6 +204,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activeSection, setActiveSectionState] = useState<NavSection>('dashboard');
   const [selectedModuleId, setSelectedModuleId] = useState<SkillModuleId | null>('computer-essentials');
   const [selectedLessonId, setSelectedLessonId] = useState<string | null>(null);
+  const [searchHighlightQuery, setSearchHighlightQuery] = useState<string>('');
+  const [selectedShortcutId, setSelectedShortcutId] = useState<string | null>(null);
+  const [selectedLibraryRequest, setSelectedLibraryRequest] = useState<{
+    tab: 'videos' | 'offline_media';
+    mediaId?: string;
+    query?: string;
+    tick: number;
+  } | null>(null);
+  const [isDeviceOwner, setIsDeviceOwner] = useState<boolean>(() => loadIsDeviceOwner());
+  const [adminSessionUnlocked, setAdminSessionUnlocked] = useState<boolean>(false);
+  const [ownerAuthModalOpen, setOwnerAuthModalOpen] = useState<boolean>(false);
   const [toast, setToast] = useState<{ id: number; message: string; tone: 'info' | 'success' | 'warn' } | null>(null);
 
   const activeProfile = useMemo(
@@ -179,6 +236,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     root.dataset.highContrast = String(Boolean(settings?.highContrast));
     root.dataset.reducedMotion = String(Boolean(settings?.reducedMotion));
   }, [learningRecord?.settings]);
+
+  // Hydrate any Admin-published IndexedDB media files embedded inside standalone updated HTML
+  useEffect(() => {
+    void hydrateEmbeddedSeedVaultFiles().then((restoredCount) => {
+      if (restoredCount > 0) {
+        setContent((prev) => ({ ...prev }));
+      }
+    });
+  }, []);
+
+  // Keep React content state synced whenever LocalStorage is updated by auto cloud sync
+  useEffect(() => {
+    const onContentUpdated = () => {
+      setContent(loadContentStore());
+    };
+    window.addEventListener('icdl-content-updated', onContentUpdated);
+    return () => window.removeEventListener('icdl-content-updated', onContentUpdated);
+  }, []);
 
   const notify = useCallback(
     (message: string, tone: 'info' | 'success' | 'warn' = 'info') => {
@@ -205,23 +280,52 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const commitContent = useCallback((updater: (prev: CustomContentStore) => CustomContentStore) => {
     setContent((prev) => {
-      const next = updater(prev);
+      const rawNext = updater(prev);
+      const synced = syncLessonsWithVideos(rawNext.lessons, rawNext.videos);
+      const next: CustomContentStore = {
+        ...rawNext,
+        lessons: synced.lessons,
+        videos: synced.videos,
+      };
       saveContentStore(next);
       return next;
     });
   }, []);
 
-  const setActiveSection = useCallback(
-    (section: NavSection) => {
-      if (section === 'admin' && activeProfile?.role !== 'admin') {
-        notify('دسترسی به پنل مدیریت فقط ویژه پروفایل مالک / مدیر است.', 'warn');
-        return;
+  const openOwnerAuthModal = useCallback(() => {
+    setOwnerAuthModalOpen(true);
+  }, []);
+
+  const closeOwnerAuthModal = useCallback(() => {
+    setOwnerAuthModalOpen(false);
+  }, []);
+
+  const unlockAdminSession = useCallback(
+    async (passcode: string): Promise<boolean> => {
+      const ok = await verifyAdminPasscode(passcode, content.config.adminPasscodeHash);
+      if (ok) {
+        unlockCloudMasterKey(passcode, true);
+        setAdminSessionUnlocked(true);
+        setIsDeviceOwner(true);
+        saveIsDeviceOwner(true);
+      } else {
+        lockCloudMasterKey();
       }
-      setActiveSectionState(section);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return ok;
     },
-    [activeProfile?.role, notify]
+    [content.config.adminPasscodeHash]
   );
+
+  const lockAdminSession = useCallback(() => {
+    lockCloudMasterKey();
+    setAdminSessionUnlocked(false);
+    setActiveSectionState('dashboard');
+  }, []);
+
+  const setActiveSection = useCallback((section: NavSection) => {
+    setActiveSectionState(section);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
   const openModule = useCallback((moduleId: SkillModuleId) => {
     setSelectedModuleId(moduleId);
@@ -244,6 +348,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [content.lessons, commitLearningRecord]
   );
 
+  const openLessonFromSearch = useCallback(
+    (lessonId: string, query: string) => {
+      const found = content.lessons.find((l) => l.id === lessonId);
+      if (found) {
+        setSelectedModuleId(found.moduleId);
+        setSelectedLessonId(found.id);
+        setSearchHighlightQuery(query.trim());
+        setActiveSectionState('lessons');
+        commitLearningRecord((prev) => ({ ...prev, lastVisitedLessonId: found.id }));
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [content.lessons, commitLearningRecord]
+  );
+
+  const openShortcutFromSearch = useCallback((shortcutId: string, query: string) => {
+    setSelectedShortcutId(shortcutId);
+    setSearchHighlightQuery(query.trim());
+    setActiveSectionState('shortcuts');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const openLibraryMediaFromSearch = useCallback((mediaId: string, query: string) => {
+    setSelectedLibraryRequest({ tab: 'offline_media', mediaId, query: query.trim(), tick: Date.now() });
+    setSearchHighlightQuery(query.trim());
+    setActiveSectionState('videos');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
   const loginProfile = useCallback(
     async (profileId: string, pin = ''): Promise<{ ok: boolean; error?: string }> => {
       const target = profiles.find((p) => p.id === profileId);
@@ -264,8 +397,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const logoutProfile = useCallback(() => {
+    lockCloudMasterKey();
     setActiveProfileId(null);
     setLearningRecord(null);
+    setAdminSessionUnlocked(false);
     saveActiveProfileId(null);
     setActiveSectionState('dashboard');
   }, []);
@@ -285,7 +420,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         name: input.name.trim(),
         avatarId: input.avatarId,
         avatarDataUrl: input.avatarDataUrl || undefined,
-        role: input.role,
+        role: 'learner',
         pinHash,
         createdAt: new Date().toISOString(),
       };
@@ -310,7 +445,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         p.id === activeProfile.id
           ? {
               ...p,
-              name: updates.name?.trim() || p.name,
+              name: updates.name !== undefined ? updates.name.trim() || 'مهارت‌جو' : p.name,
               avatarId: updates.avatarId || p.avatarId,
               avatarDataUrl:
                 updates.avatarDataUrl === null ? undefined : updates.avatarDataUrl ?? p.avatarDataUrl,
@@ -320,7 +455,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       setProfiles(nextProfiles);
       saveProfiles(nextProfiles);
-      notify('مشخصات پروفایل دانشجو با موفقیت ذخیره شد.', 'success');
+      notify('مشخصات پروفایل مهارت‌جو با موفقیت ذخیره شد.', 'success');
     },
     [activeProfile, profiles, notify]
   );
@@ -336,15 +471,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         newPin?: string | null;
       }
     ) => {
+      if (!adminSessionUnlocked) {
+        notify('دسترسی فقط پس از ورود با رمز عبور تنظیمات پیشرفته مجاز است.', 'warn');
+        return;
+      }
       const target = profiles.find((p) => p.id === profileId);
       if (!target) return;
-      if (updates.role === 'learner' && target.role === 'admin') {
-        const adminCount = profiles.filter((p) => p.role === 'admin').length;
-        if (adminCount <= 1) {
-          notify('حداقل یک پروفایل مالک / مدیر باید باقی بماند.', 'warn');
-          return;
-        }
-      }
       let nextPinHash = target.pinHash;
       if (updates.newPin !== undefined) {
         nextPinHash = updates.newPin ? await hashPin(updates.newPin) : null;
@@ -354,7 +486,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? {
               ...p,
               name: updates.name?.trim() || p.name,
-              role: updates.role || p.role,
+              role: 'learner' as const,
               avatarId: updates.avatarId || p.avatarId,
               avatarDataUrl:
                 updates.avatarDataUrl === null ? undefined : updates.avatarDataUrl ?? p.avatarDataUrl,
@@ -364,20 +496,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       setProfiles(nextProfiles);
       saveProfiles(nextProfiles);
-      notify(`مشخصات کاربر «${updates.name?.trim() || target.name}» توسط مالک برنامه به‌روزرسانی شد.`, 'success');
+      notify(`مشخصات کاربر «${updates.name?.trim() || target.name}» با موفقیت به‌روزرسانی شد.`, 'success');
     },
-    [profiles, notify]
+    [adminSessionUnlocked, profiles, notify]
   );
 
   const deleteProfileById = useCallback(
     (profileId: string): boolean => {
-      const target = profiles.find((p) => p.id === profileId);
-      if (!target) return false;
-      const adminCount = profiles.filter((p) => p.role === 'admin').length;
-      if (target.role === 'admin' && adminCount <= 1) {
-        notify('حداقل یک پروفایل مالک / مدیر باید باقی بماند.', 'warn');
+      if (!adminSessionUnlocked) {
+        notify('حذف کاربر فقط پس از ورود با رمز عبور تنظیمات پیشرفته مجاز است.', 'warn');
         return false;
       }
+      const target = profiles.find((p) => p.id === profileId);
+      if (!target) return false;
       const next = profiles.filter((p) => p.id !== profileId);
       setProfiles(next);
       saveProfiles(next);
@@ -388,7 +519,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       notify(`پروفایل «${target.name}» و سوابق آن حذف شد.`, 'info');
       return true;
     },
-    [profiles, activeProfileId, logoutProfile, notify]
+    [adminSessionUnlocked, profiles, activeProfileId, logoutProfile, notify]
   );
 
   const updateSettings = useCallback(
@@ -429,6 +560,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
       });
       notify('درس با موفقیت به عنوان تکمیل‌شده ثبت شد.', 'success');
+    },
+    [commitLearningRecord, notify]
+  );
+
+  const toggleLessonBookmark = useCallback(
+    (lessonId: string) => {
+      if (!learningRecord) return;
+      const alreadyBookmarked = (learningRecord.bookmarkedLessonIds || []).includes(lessonId);
+      commitLearningRecord((prev) => {
+        const current = prev.bookmarkedLessonIds || [];
+        const next = current.includes(lessonId)
+          ? current.filter((id) => id !== lessonId)
+          : [lessonId, ...current];
+        return {
+          ...prev,
+          bookmarkedLessonIds: next,
+        };
+      });
+      notify(
+        alreadyBookmarked
+          ? 'نشانه‌گذاری این درس برداشته شد.'
+          : 'درس با موفقیت نشانه‌گذاری و به فهرست علاقه‌مندی‌ها اضافه شد.',
+        alreadyBookmarked ? 'info' : 'success'
+      );
+    },
+    [learningRecord, commitLearningRecord, notify]
+  );
+
+  const saveLessonNote = useCallback(
+    (lessonId: string, noteText: string) => {
+      const trimmed = noteText.trim();
+      commitLearningRecord((prev) => {
+        const currentNotes = { ...(prev.lessonNotes || {}) };
+        if (trimmed) {
+          currentNotes[lessonId] = {
+            text: trimmed,
+            updatedAt: new Date().toISOString(),
+          };
+        } else {
+          delete currentNotes[lessonId];
+        }
+        return {
+          ...prev,
+          lessonNotes: currentNotes,
+        };
+      });
+      notify(
+        trimmed ? 'یادداشت شخصی شما برای این درس با موفقیت ذخیره شد.' : 'یادداشت این درس پاک شد.',
+        trimmed ? 'success' : 'info'
+      );
     },
     [commitLearningRecord, notify]
   );
@@ -510,7 +691,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...prev,
         writtenSubmissions: [submission, ...prev.writtenSubmissions],
       }));
-      notify('پاسخ‌نامه تشریحی ذخیره شد و برای بررسی مالک / مدیر ثبت گردید.', 'success');
+      notify('پاسخ‌نامه تشریحی ذخیره شد و برای ارزیابی خودکار و ثبت در پرونده یادگیری آماده گردید.', 'success');
     },
     [commitLearningRecord, notify]
   );
@@ -554,21 +735,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         saveFeedbackItems(next);
         return next;
       });
-      notify('نظر و پیشنهاد شما با موفقیت فقط برای مالک و مدیر برنامه ارسال شد.', 'success');
+      notify('نظر و پیشنهاد شما با موفقیت در سامانه ثبت شد.', 'success');
     },
     [activeProfile, notify]
   );
 
-  const markFeedbackReviewed = useCallback((feedbackId: string, reviewed: boolean) => {
-    setFeedbackItems((prev) => {
-      const next = prev.map((f) => (f.id === feedbackId ? { ...f, reviewedByOwner: reviewed } : f));
-      saveFeedbackItems(next);
-      return next;
-    });
-  }, []);
+  const markFeedbackReviewed = useCallback(
+    (feedbackId: string, reviewed: boolean) => {
+      if (!adminSessionUnlocked) return;
+      setFeedbackItems((prev) => {
+        const next = prev.map((f) => (f.id === feedbackId ? { ...f, reviewedByOwner: reviewed } : f));
+        saveFeedbackItems(next);
+        return next;
+      });
+    },
+    [adminSessionUnlocked]
+  );
 
   const deleteFeedbackItem = useCallback(
     (feedbackId: string) => {
+      if (!adminSessionUnlocked) return;
       setFeedbackItems((prev) => {
         const next = prev.filter((f) => f.id !== feedbackId);
         saveFeedbackItems(next);
@@ -576,16 +762,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       notify('پیام از صندوق نظرات حذف شد.', 'info');
     },
-    [notify]
+    [adminSessionUnlocked, notify]
   );
 
   const getAllFamilyRecords = useCallback((): Record<string, UserLearningRecord> => {
+    if (!adminSessionUnlocked) return {};
     const map: Record<string, UserLearningRecord> = {};
     for (const p of profiles) {
       map[p.id] = p.id === learningRecord?.profileId ? learningRecord : loadLearningRecord(p.id);
     }
     return map;
-  }, [profiles, learningRecord]);
+  }, [adminSessionUnlocked, profiles, learningRecord]);
 
   const mutateTargetUserRecord = useCallback(
     (targetProfileId: string, updater: (rec: UserLearningRecord) => UserLearningRecord) => {
@@ -606,6 +793,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       gradedAnswers: { questionId: string; score: number; feedback: string }[],
       overallFeedback: string
     ) => {
+      if (!adminSessionUnlocked) return;
       mutateTargetUserRecord(targetProfileId, (rec) => {
         const updatedWritten = rec.writtenSubmissions.map((sub) => {
           if (sub.id !== submissionId) return sub;
@@ -650,7 +838,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       notify('نمره و بازخورد آزمون تشریحی ثبت شد.', 'success');
     },
-    [mutateTargetUserRecord, notify]
+    [adminSessionUnlocked, mutateTargetUserRecord, notify]
   );
 
   const gradePracticalSubmission = useCallback(
@@ -661,6 +849,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       mistakesIdentified: string,
       instructorFeedback: string
     ) => {
+      if (!adminSessionUnlocked) return;
       mutateTargetUserRecord(targetProfileId, (rec) => {
         const updatedPractical = rec.practicalSubmissions.map((sub) => {
           if (sub.id !== submissionId) return sub;
@@ -701,43 +890,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       notify('ارزیابی و نمره آزمون عملی با موفقیت ثبت شد.', 'success');
     },
-    [mutateTargetUserRecord, notify]
+    [adminSessionUnlocked, mutateTargetUserRecord, notify]
   );
 
   const approveLearnerCertificate = useCallback(
     (targetProfileId: string, approved: boolean) => {
+      if (!adminSessionUnlocked) return;
       mutateTargetUserRecord(targetProfileId, (rec) => ({
         ...rec,
         certificateApproved: approved,
         certificateApprovedAt: approved ? new Date().toISOString() : undefined,
-        certificateApprovedBy: approved ? activeProfile?.name || 'مالک برنامه' : undefined,
+        certificateApprovedBy: approved ? activeProfile?.name || 'سیستم هوشمند آکادمی' : undefined,
       }));
-      notify(approved ? 'گواهی پایان دوره دانشجو تأیید شد.' : 'تأیید گواهی لغو شد.', 'success');
+      notify(approved ? 'گواهی پایان دوره مهارت‌جو تأیید شد.' : 'تأیید گواهی لغو شد.', 'success');
     },
-    [mutateTargetUserRecord, activeProfile?.name, notify]
+    [adminSessionUnlocked, mutateTargetUserRecord, activeProfile?.name, notify]
   );
 
   const updateCurriculumConfig = useCallback(
-    (updates: Partial<CurriculumConfig>) => {
+    (updates: Partial<CurriculumConfig>, options?: { silent?: boolean }) => {
+      if (!adminSessionUnlocked) {
+        notify('تغییر تنظیمات سرفصل و به‌روزرسانی فقط در بخش تنظیمات پیشرفته مجاز است.', 'warn');
+        return;
+      }
       commitContent((prev) => ({ ...prev, config: { ...prev.config, ...updates } }));
-      notify('تنظیمات سرفصل و آزمون جامع ذخیره شد.', 'success');
+      if (!options?.silent) {
+        notify('تنظیمات سرفصل و به‌روزرسانی ذخیره شد.', 'success');
+      }
     },
-    [commitContent, notify]
+    [adminSessionUnlocked, commitContent, notify]
   );
 
   const updateModule = useCallback(
     (module: SkillModule) => {
+      if (!adminSessionUnlocked) {
+        notify('ویرایش مهارت‌ها فقط در بخش تنظیمات پیشرفته مجاز است.', 'warn');
+        return;
+      }
       commitContent((prev) => ({
         ...prev,
         modules: prev.modules.map((m) => (m.id === module.id ? module : m)),
       }));
       notify('مشخصات مهارت به‌روزرسانی شد.', 'success');
     },
-    [commitContent, notify]
+    [adminSessionUnlocked, commitContent, notify]
   );
 
   const upsertLesson = useCallback(
     (lesson: Lesson) => {
+      if (!adminSessionUnlocked) {
+        notify('ویرایش یا افزودن درس فقط در بخش تنظیمات پیشرفته مجاز است.', 'warn');
+        return;
+      }
       commitContent((prev) => {
         const exists = prev.lessons.some((l) => l.id === lesson.id);
         return {
@@ -749,41 +953,102 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       notify('درس با موفقیت ذخیره شد.', 'success');
     },
-    [commitContent, notify]
+    [adminSessionUnlocked, commitContent, notify]
   );
 
   const deleteLesson = useCallback(
     (lessonId: string) => {
+      if (!adminSessionUnlocked) {
+        notify('حذف درس فقط در بخش تنظیمات پیشرفته مجاز است.', 'warn');
+        return;
+      }
       commitContent((prev) => ({ ...prev, lessons: prev.lessons.filter((l) => l.id !== lessonId) }));
       notify('درس حذف شد.', 'info');
     },
-    [commitContent, notify]
+    [adminSessionUnlocked, commitContent, notify]
   );
 
   const upsertVideo = useCallback(
     (video: VideoResource) => {
+      if (!adminSessionUnlocked) {
+        notify('افزودن یا ویرایش ویدیو فقط در بخش تنظیمات پیشرفته مجاز است.', 'warn');
+        return;
+      }
+      const existingVideo = content.videos.find((v) => v.id === video.id);
+      if (!existingVideo && video.lessonId) {
+        const targetLesson = content.lessons.find((l) => l.id === video.lessonId);
+        const currentLessonVideos = getVideosForLesson(
+          targetLesson || { id: video.lessonId, videoId: '', videos: [] },
+          content.videos
+        );
+        if (currentLessonVideos.length >= MAX_VIDEOS_PER_LESSON) {
+          notify(`حداکثر ظرفیت ${MAX_VIDEOS_PER_LESSON} ویدیو برای این درس تکمیل شده است.`, 'warn');
+          return;
+        }
+      }
       commitContent((prev) => {
         const exists = prev.videos.some((v) => v.id === video.id);
+        if (exists) {
+          return {
+            ...prev,
+            videos: prev.videos.map((v) => (v.id === video.id ? { ...v, ...video } : v)),
+          };
+        }
+        const siblingOrders = prev.videos
+          .filter((v) => v.lessonId === video.lessonId)
+          .map((v, idx) => (typeof v.orderIndex === 'number' ? v.orderIndex : idx));
+        const nextOrderIndex =
+          typeof video.orderIndex === 'number'
+            ? video.orderIndex
+            : siblingOrders.length > 0
+            ? Math.max(...siblingOrders) + 1
+            : 0;
+        const appendedVideo: VideoResource = {
+          ...video,
+          orderIndex: nextOrderIndex,
+        };
         return {
           ...prev,
-          videos: exists ? prev.videos.map((v) => (v.id === video.id ? video : v)) : [video, ...prev.videos],
+          videos: [...prev.videos, appendedVideo],
         };
       });
-      notify('منبع ویدیویی ذخیره شد.', 'success');
+      notify(existingVideo ? 'تغییرات ویدیو با موفقیت ذخیره شد.' : 'ویدیوی جدید به گالری درس اضافه شد.', 'success');
     },
-    [commitContent, notify]
+    [adminSessionUnlocked, content.videos, content.lessons, commitContent, notify]
   );
 
   const deleteVideo = useCallback(
     (videoId: string) => {
-      commitContent((prev) => ({ ...prev, videos: prev.videos.filter((v) => v.id !== videoId) }));
-      notify('ویدیو از کتابخانه حذف شد.', 'info');
+      if (!adminSessionUnlocked) {
+        notify('حذف ویدیو فقط در بخش تنظیمات پیشرفته مجاز است.', 'warn');
+        return;
+      }
+      const target = content.videos.find((v) => v.id === videoId);
+      if (target?.fileBlobId) {
+        void deleteVaultFile(target.fileBlobId);
+      }
+      commitContent((prev) => ({
+        ...prev,
+        videos: prev.videos.filter((v) => v.id !== videoId),
+        lessons: prev.lessons.map((lesson) => ({
+          ...lesson,
+          videoId: lesson.videoId === videoId ? '' : lesson.videoId,
+          videos: Array.isArray(lesson.videos)
+            ? lesson.videos.filter((lv) => lv.id !== videoId)
+            : lesson.videos,
+        })),
+      }));
+      notify('ویدیو از فهرست درس حذف شد.', 'info');
     },
-    [commitContent, notify]
+    [adminSessionUnlocked, content.videos, commitContent, notify]
   );
 
   const upsertLibraryMedia = useCallback(
     (item: LibraryMediaItem) => {
+      if (!adminSessionUnlocked) {
+        notify('افزودن فایل کتابخانه فقط در بخش تنظیمات پیشرفته مجاز است.', 'warn');
+        return;
+      }
       commitContent((prev) => {
         const list = prev.libraryMedia || [];
         const exists = list.some((m) => m.id === item.id);
@@ -792,13 +1057,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           libraryMedia: exists ? list.map((m) => (m.id === item.id ? item : m)) : [item, ...list],
         };
       });
-      notify('فایل کتابخانه آموزشی با موفقیت ثبت شد و برای دانشجویان در دسترس است.', 'success');
+      notify('فایل کتابخانه آموزشی با موفقیت ثبت شد و برای مهارت‌جویان در دسترس است.', 'success');
     },
-    [commitContent, notify]
+    [adminSessionUnlocked, commitContent, notify]
   );
 
   const deleteLibraryMedia = useCallback(
     (mediaId: string) => {
+      if (!adminSessionUnlocked) {
+        notify('حذف فایل کتابخانه فقط در بخش تنظیمات پیشرفته مجاز است.', 'warn');
+        return;
+      }
       const target = (content.libraryMedia || []).find((m) => m.id === mediaId);
       if (target?.fileBlobId) {
         void deleteVaultFile(target.fileBlobId);
@@ -809,62 +1078,126 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }));
       notify('فایل از کتابخانه آفلاین حذف شد.', 'info');
     },
-    [content.libraryMedia, commitContent, notify]
+    [adminSessionUnlocked, content.libraryMedia, commitContent, notify]
   );
 
   const upsertMcqQuestion = useCallback(
     (question: MCQQuestion) => {
+      if (!adminSessionUnlocked) {
+        notify('ویرایش بانک سوالات فقط در بخش تنظیمات پیشرفته مجاز است.', 'warn');
+        return;
+      }
+      const normalizedQuestion: MCQQuestion = {
+        ...question,
+        moduleId: normalizeSkillModuleId(question.moduleId, content.modules),
+      };
+      upsertCustomQuestionBackup('mcq', normalizedQuestion);
       commitContent((prev) => {
-        const exists = prev.mcqQuestions.some((q) => q.id === question.id);
+        const exists = prev.mcqQuestions.some((q) => q.id === normalizedQuestion.id);
         return {
           ...prev,
           mcqQuestions: exists
-            ? prev.mcqQuestions.map((q) => (q.id === question.id ? question : q))
-            : [question, ...prev.mcqQuestions],
+            ? prev.mcqQuestions.map((q) => (q.id === normalizedQuestion.id ? normalizedQuestion : q))
+            : [normalizedQuestion, ...prev.mcqQuestions],
         };
       });
-      notify('سوال چهارگزینه‌ای در بانک سوالات ذخیره شد.', 'success');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('icdl-content-updated', {
+            detail: { version: content.seedVersion || getEffectiveAppVersion(), source: 'mcq-upsert' },
+          })
+        );
+      }
+      notify('سوال چهارگزینه‌ای در بانک سوالات ذخیره و به آزمون آن فصل اضافه شد.', 'success');
     },
-    [commitContent, notify]
+    [adminSessionUnlocked, content.modules, content.seedVersion, commitContent, notify]
   );
 
   const deleteMcqQuestion = useCallback(
     (questionId: string) => {
+      if (!adminSessionUnlocked) {
+        notify('حذف سوال فقط در بخش تنظیمات پیشرفته مجاز است.', 'warn');
+        return;
+      }
+      removeCustomQuestionBackup('mcq', questionId);
       commitContent((prev) => ({ ...prev, mcqQuestions: prev.mcqQuestions.filter((q) => q.id !== questionId) }));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('icdl-content-updated', {
+            detail: { version: content.seedVersion || getEffectiveAppVersion(), source: 'mcq-delete' },
+          })
+        );
+      }
       notify('سوال از بانک حذف شد.', 'info');
     },
-    [commitContent, notify]
+    [adminSessionUnlocked, content.seedVersion, commitContent, notify]
   );
 
   const upsertWrittenQuestion = useCallback(
     (question: WrittenQuestion) => {
+      if (!adminSessionUnlocked) {
+        notify('ویرایش بانک سوالات فقط در بخش تنظیمات پیشرفته مجاز است.', 'warn');
+        return;
+      }
+      const normalizedQuestion: WrittenQuestion = {
+        ...question,
+        moduleId: normalizeSkillModuleId(question.moduleId, content.modules),
+        semanticConceptGroups: Array.isArray(question.semanticConceptGroups)
+          ? question.semanticConceptGroups
+          : [],
+        gradingRubric: Array.isArray(question.gradingRubric) ? question.gradingRubric : [],
+      };
+      upsertCustomQuestionBackup('written', normalizedQuestion);
       commitContent((prev) => {
-        const exists = prev.writtenQuestions.some((q) => q.id === question.id);
+        const exists = prev.writtenQuestions.some((q) => q.id === normalizedQuestion.id);
         return {
           ...prev,
           writtenQuestions: exists
-            ? prev.writtenQuestions.map((q) => (q.id === question.id ? question : q))
-            : [question, ...prev.writtenQuestions],
+            ? prev.writtenQuestions.map((q) => (q.id === normalizedQuestion.id ? normalizedQuestion : q))
+            : [normalizedQuestion, ...prev.writtenQuestions],
         };
       });
-      notify('سوال تشریحی ذخیره شد.', 'success');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('icdl-content-updated', {
+            detail: { version: content.seedVersion || getEffectiveAppVersion(), source: 'written-upsert' },
+          })
+        );
+      }
+      notify('سوال تشریحی ذخیره و به آزمون آن فصل اضافه شد.', 'success');
     },
-    [commitContent, notify]
+    [adminSessionUnlocked, content.modules, content.seedVersion, commitContent, notify]
   );
 
   const deleteWrittenQuestion = useCallback(
     (questionId: string) => {
+      if (!adminSessionUnlocked) {
+        notify('حذف سوال فقط در بخش تنظیمات پیشرفته مجاز است.', 'warn');
+        return;
+      }
+      removeCustomQuestionBackup('written', questionId);
       commitContent((prev) => ({
         ...prev,
         writtenQuestions: prev.writtenQuestions.filter((q) => q.id !== questionId),
       }));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('icdl-content-updated', {
+            detail: { version: content.seedVersion || getEffectiveAppVersion(), source: 'written-delete' },
+          })
+        );
+      }
       notify('سوال تشریحی حذف شد.', 'info');
     },
-    [commitContent, notify]
+    [adminSessionUnlocked, content.seedVersion, commitContent, notify]
   );
 
   const upsertPracticalTask = useCallback(
     (task: PracticalExamTask) => {
+      if (!adminSessionUnlocked) {
+        notify('ویرایش آزمون‌های عملی فقط در بخش تنظیمات پیشرفته مجاز است.', 'warn');
+        return;
+      }
       commitContent((prev) => {
         const exists = prev.practicalTasks.some((t) => t.id === task.id);
         return {
@@ -876,7 +1209,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       notify('تکلیف آزمون عملی ذخیره شد.', 'success');
     },
-    [commitContent, notify]
+    [adminSessionUnlocked, commitContent, notify]
   );
 
   const exportMyBackup = useCallback(() => {
@@ -892,6 +1225,131 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return buildContentUpdatePackage(content);
   }, [content]);
 
+  const applyContentUpdatePackage = useCallback(
+    async (rawOrPayload: string | FamilyBackupPayload) => {
+      try {
+        const parsed =
+          typeof rawOrPayload === 'string'
+            ? (JSON.parse(rawOrPayload) as FamilyBackupPayload)
+            : rawOrPayload;
+
+        if (!parsed || parsed.schemaVersion !== 1 || parsed.scope !== 'content_update' || !parsed.content) {
+          return {
+            ok: false,
+            message: 'این فایل یک بسته به‌روزرسانی معتبر نیست.',
+          };
+        }
+
+        const currentVer = getEffectiveAppVersion();
+        const pkgVer = parsed.appVersion || parsed.content.seedVersion;
+        const nextVersion =
+          pkgVer && compareSemver(pkgVer, currentVer) > 0
+            ? pkgVer
+            : pkgVer || bumpVersionString(currentVer);
+
+        const rawLessons =
+          parsed.content.lessons && parsed.content.lessons.length > 0
+            ? parsed.content.lessons
+            : content.lessons;
+        const hasIncomingVideos = Boolean(parsed.content.videos && parsed.content.videos.length > 0);
+        const rawVideos = upgradeVideoArray(
+          hasIncomingVideos ? parsed.content.videos! : content.videos
+        );
+        const lessonsForSync = hasIncomingVideos
+          ? rawLessons.map(({ videos: _stale, ...rest }) => rest)
+          : rawLessons;
+        const syncedMedia = syncLessonsWithVideos(lessonsForSync, rawVideos, {
+          absorbEmbeddedLessonVideos: !hasIncomingVideos,
+        });
+
+        const mergedContent: CustomContentStore = {
+          seedVersion: nextVersion,
+          config: {
+            ...content.config,
+            ...(parsed.content.config || {}),
+            adminPasscodeHash: content.config.adminPasscodeHash,
+          },
+          modules:
+            parsed.content.modules && parsed.content.modules.length === 7
+              ? parsed.content.modules
+              : content.modules,
+          lessons: syncedMedia.lessons,
+          videos: upgradeVideoArray(syncedMedia.videos),
+          exercises:
+            parsed.content.exercises && parsed.content.exercises.length > 0
+              ? parsed.content.exercises
+              : content.exercises,
+          mcqQuestions: normalizeMcqQuestions(
+            parsed.content.mcqQuestions && parsed.content.mcqQuestions.length > 0
+              ? parsed.content.mcqQuestions
+              : content.mcqQuestions,
+            parsed.content.modules && parsed.content.modules.length === 7
+              ? parsed.content.modules
+              : content.modules
+          ),
+          writtenQuestions: normalizeWrittenQuestions(
+            parsed.content.writtenQuestions && parsed.content.writtenQuestions.length > 0
+              ? parsed.content.writtenQuestions
+              : content.writtenQuestions,
+            parsed.content.modules && parsed.content.modules.length === 7
+              ? parsed.content.modules
+              : content.modules
+          ),
+          practicalTasks:
+            parsed.content.practicalTasks && parsed.content.practicalTasks.length > 0
+              ? parsed.content.practicalTasks
+              : content.practicalTasks,
+          libraryMedia: Array.isArray(parsed.content.libraryMedia)
+            ? parsed.content.libraryMedia
+            : content.libraryMedia || [],
+        };
+
+        let restoredMediaCount = 0;
+        if (Array.isArray(parsed.vaultFiles) && parsed.vaultFiles.length > 0) {
+          restoredMediaCount = await restoreVaultFilesFromSeed(parsed.vaultFiles);
+        }
+
+        // Only update curriculum content & version metadata; student profiles, progress, scores, avatars and personal notes stay 100% intact.
+        if (parsed.is_device_owner === false && !loadIsDeviceOwner()) {
+          saveIsDeviceOwner(false);
+          setIsDeviceOwner(false);
+        }
+        saveCustomQuestionsBackupFromStore(mergedContent.mcqQuestions, mergedContent.writtenQuestions, {
+          deletedMcqIds: [],
+          deletedWrittenIds: [],
+        });
+        setContent(mergedContent);
+        saveContentStore(mergedContent);
+        recordPublishedVersionMetadata(
+          nextVersion,
+          mergedContent,
+          parsed.releaseNotes,
+          parsed.serverTimestamp || Date.now()
+        );
+
+        const parsedNotes = normalizeReleaseNotes(parsed.releaseNotes);
+        notify('✅ به‌روزرسانی جدید با موفقیت دریافت و اعمال شد', 'success');
+
+        return {
+          ok: true,
+          message:
+            restoredMediaCount > 0
+              ? `نسخه ${nextVersion} همراه با ${restoredMediaCount} فایل آموزشی جدید مستقیماً نصب شد و تمام پیشرفت‌ها، نمرات، آواتار و یادداشت‌های شخصی شما دست‌نخورده باقی ماند.`
+              : `بسته به‌روزرسانی نسخه ${nextVersion} با موفقیت نصب شد و تمام پیشرفت‌ها، نمرات، آواتار و یادداشت‌های شخصی شما دست‌نخورده باقی ماند.`,
+          newVersion: nextVersion,
+          restoredMediaCount,
+          releaseNotes: parsedNotes,
+        };
+      } catch {
+        return {
+          ok: false,
+          message: 'خطا در خواندن فایل به‌روزرسانی JSON. لطفاً یک بسته به‌روزرسانی معتبر انتخاب کنید.',
+        };
+      }
+    },
+    [content, notify]
+  );
+
   const importBackupJson = useCallback(
     (rawJson: string): { ok: boolean; message: string } => {
       try {
@@ -900,73 +1358,145 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return { ok: false, message: 'نسخه فایل پشتیبان نامعتبر است.' };
         }
         if (parsed.scope === 'content_update' && parsed.content) {
+          const currentVer = getEffectiveAppVersion();
+          const pkgVer = parsed.appVersion || parsed.content.seedVersion;
+          const nextVersion =
+            pkgVer && compareSemver(pkgVer, currentVer) > 0
+              ? pkgVer
+              : pkgVer || bumpVersionString(currentVer);
+          const rawLessons =
+            parsed.content.lessons && parsed.content.lessons.length > 0
+              ? parsed.content.lessons
+              : content.lessons;
+          const rawVideos = upgradeVideoArray(
+            parsed.content.videos && parsed.content.videos.length > 0
+              ? parsed.content.videos
+              : content.videos
+          );
+          const syncedMedia = syncLessonsWithVideos(rawLessons, rawVideos, {
+            absorbEmbeddedLessonVideos: true,
+          });
           const mergedContent: CustomContentStore = {
-            config: { ...content.config, ...(parsed.content.config || {}) },
+            seedVersion: nextVersion,
+            config: {
+              ...content.config,
+              ...(parsed.content.config || {}),
+              adminPasscodeHash: content.config.adminPasscodeHash,
+            },
             modules:
               parsed.content.modules && parsed.content.modules.length === 7
                 ? parsed.content.modules
                 : content.modules,
-            lessons:
-              parsed.content.lessons && parsed.content.lessons.length > 0
-                ? parsed.content.lessons
-                : content.lessons,
-            videos:
-              parsed.content.videos && parsed.content.videos.length > 0
-                ? parsed.content.videos
-                : content.videos,
+            lessons: syncedMedia.lessons,
+            videos: upgradeVideoArray(syncedMedia.videos),
             exercises:
               parsed.content.exercises && parsed.content.exercises.length > 0
                 ? parsed.content.exercises
                 : content.exercises,
-            mcqQuestions:
+            mcqQuestions: normalizeMcqQuestions(
               parsed.content.mcqQuestions && parsed.content.mcqQuestions.length > 0
                 ? parsed.content.mcqQuestions
                 : content.mcqQuestions,
-            writtenQuestions:
+              parsed.content.modules && parsed.content.modules.length === 7
+                ? parsed.content.modules
+                : content.modules
+            ),
+            writtenQuestions: normalizeWrittenQuestions(
               parsed.content.writtenQuestions && parsed.content.writtenQuestions.length > 0
                 ? parsed.content.writtenQuestions
                 : content.writtenQuestions,
+              parsed.content.modules && parsed.content.modules.length === 7
+                ? parsed.content.modules
+                : content.modules
+            ),
             practicalTasks:
               parsed.content.practicalTasks && parsed.content.practicalTasks.length > 0
                 ? parsed.content.practicalTasks
                 : content.practicalTasks,
-            libraryMedia:
-              parsed.content.libraryMedia && parsed.content.libraryMedia.length > 0
-                ? parsed.content.libraryMedia
-                : content.libraryMedia || [],
+            libraryMedia: Array.isArray(parsed.content.libraryMedia)
+              ? parsed.content.libraryMedia
+              : content.libraryMedia || [],
           };
+          if (Array.isArray(parsed.vaultFiles) && parsed.vaultFiles.length > 0) {
+            void restoreVaultFilesFromSeed(parsed.vaultFiles);
+          }
+          if (parsed.is_device_owner === false && !loadIsDeviceOwner()) {
+            saveIsDeviceOwner(false);
+            setIsDeviceOwner(false);
+          }
+          saveCustomQuestionsBackupFromStore(mergedContent.mcqQuestions, mergedContent.writtenQuestions, {
+            deletedMcqIds: [],
+            deletedWrittenIds: [],
+          });
           setContent(mergedContent);
           saveContentStore(mergedContent);
+          recordPublishedVersionMetadata(nextVersion, mergedContent, parsed.releaseNotes);
           notify('بسته به‌روزرسانی محتوای آموزشی با موفقیت اعمال شد (سوابق یادگیری شما دست‌نخورده حفظ شد).', 'success');
           return {
             ok: true,
-            message: 'محتوای آموزشی (درس‌ها، ویدیوها، سوالات و سرفصل) بدون تغییر در پیشرفت شخصی شما به‌روزرسانی شد.',
+            message: 'محتوای آموزشی (درس‌ها، ویدیوها، فایل‌ها، سوالات و سرفصل) بدون تغییر در پیشرفت شخصی شما به‌روزرسانی شد.',
           };
         }
         if (parsed.scope === 'single_profile' && parsed.singleProfile && parsed.singleRecord) {
-          const exists = profiles.some((p) => p.id === parsed.singleProfile!.id);
+          const importedProfile: UserProfile = {
+            ...parsed.singleProfile,
+            role: 'learner',
+          };
+          const isRemovedLegacy =
+            importedProfile.id === 'profile_family_admin' ||
+            importedProfile.name.includes('مدیر خانواده') ||
+            importedProfile.name.includes('کاربر پیشرفته') ||
+            importedProfile.name.includes('مربی');
+          if (isRemovedLegacy) {
+            return { ok: false, message: 'این پروفایل قدیمی مجاز به بازیابی نیست.' };
+          }
+          const exists = profiles.some((p) => p.id === importedProfile.id);
           const nextProfiles = exists
-            ? profiles.map((p) => (p.id === parsed.singleProfile!.id ? parsed.singleProfile! : p))
-            : [...profiles, parsed.singleProfile];
+            ? profiles.map((p) => (p.id === importedProfile.id ? importedProfile : p))
+            : [...profiles, importedProfile];
           setProfiles(nextProfiles);
           saveProfiles(nextProfiles);
           saveLearningRecord(parsed.singleRecord);
-          if (activeProfile?.id === parsed.singleProfile.id) {
+          if (activeProfile?.id === importedProfile.id) {
             setLearningRecord(parsed.singleRecord);
           }
-          notify('پشتیبان پروفایل دانشجو با موفقیت بازیابی شد.', 'success');
-          return { ok: true, message: `پروفایل «${parsed.singleProfile.name}» بازیابی شد.` };
+          notify('پشتیبان پروفایل مهارت‌جو با موفقیت بازیابی شد.', 'success');
+          return { ok: true, message: `پروفایل «${importedProfile.name}» بازیابی شد.` };
         }
         if (parsed.scope === 'full_family' && Array.isArray(parsed.profiles) && parsed.learningRecords) {
-          if (activeProfile && activeProfile.role !== 'admin') {
-            return { ok: false, message: 'بازیابی پشتیبان کل سامانه فقط توسط مالک / مدیر مجاز است.' };
+          if (!adminSessionUnlocked) {
+            return { ok: false, message: 'بازیابی پشتیبان کل سامانه فقط پس از ورود با رمز عبور تنظیمات پیشرفته مجاز است.' };
           }
-          setProfiles(parsed.profiles);
-          saveProfiles(parsed.profiles);
-          Object.values(parsed.learningRecords).forEach((rec) => saveLearningRecord(rec));
+          const cleanedProfiles = parsed.profiles
+            .filter(
+              (p) =>
+                p &&
+                p.id !== 'profile_family_admin' &&
+                p.role !== 'admin' &&
+                !p.name.includes('مدیر خانواده') &&
+                !p.name.includes('کاربر پیشرفته') &&
+                !p.name.includes('مربی')
+            )
+            .map((p) => ({ ...p, role: 'learner' as const }));
+          setProfiles(cleanedProfiles);
+          saveProfiles(cleanedProfiles);
+          Object.entries(parsed.learningRecords).forEach(([pid, rec]) => {
+            if (pid !== 'profile_family_admin') {
+              saveLearningRecord(rec);
+            }
+          });
           if (parsed.content) {
-            setContent(parsed.content);
-            saveContentStore(parsed.content);
+            const rawVideos = upgradeVideoArray(parsed.content.videos || []);
+            const synced = syncLessonsWithVideos(parsed.content.lessons || [], rawVideos, {
+              absorbEmbeddedLessonVideos: true,
+            });
+            const normalizedContent: CustomContentStore = {
+              ...parsed.content,
+              lessons: synced.lessons,
+              videos: upgradeVideoArray(synced.videos),
+            };
+            setContent(normalizedContent);
+            saveContentStore(normalizedContent);
           }
           if (activeProfile && parsed.learningRecords[activeProfile.id]) {
             setLearningRecord(parsed.learningRecords[activeProfile.id]);
@@ -979,7 +1509,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { ok: false, message: 'خطا در خواندن فایل JSON. لطفاً فایل پشتیبان معتبر انتخاب کنید.' };
       }
     },
-    [profiles, activeProfile, content, notify]
+    [adminSessionUnlocked, profiles, activeProfile, content, notify]
   );
 
   const value: AppContextValue = {
@@ -990,9 +1520,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     activeSection,
     selectedModuleId,
     selectedLessonId,
+    searchHighlightQuery,
+    selectedShortcutId,
+    selectedLibraryRequest,
+    setSearchHighlightQuery,
     setActiveSection,
     openModule,
     openLesson,
+    openLessonFromSearch,
+    openShortcutFromSearch,
+    openLibraryMediaFromSearch,
     loginProfile,
     logoutProfile,
     createProfile,
@@ -1002,6 +1539,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateSettings,
     resetMyProgressWithBackup,
     markLessonComplete,
+    toggleLessonBookmark,
+    saveLessonNote,
     toggleExerciseStep,
     markVideoWatched,
     markLibraryMediaCachedOffline,
@@ -1014,6 +1553,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     submitStudentFeedback,
     markFeedbackReviewed,
     deleteFeedbackItem,
+    isDeviceOwner,
+    adminSessionUnlocked,
+    ownerAuthModalOpen,
+    openOwnerAuthModal,
+    closeOwnerAuthModal,
+    unlockAdminSession,
+    lockAdminSession,
     getAllFamilyRecords,
     gradeWrittenSubmission,
     gradePracticalSubmission,
@@ -1034,6 +1580,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     exportMyBackup,
     exportFullFamilyBackup,
     exportContentUpdatePackage,
+    applyContentUpdatePackage,
     importBackupJson,
     notify,
     toast,

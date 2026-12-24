@@ -2,24 +2,38 @@ import React, { useState } from 'react';
 import { CheckCircle2, Clock, Download, FileUp, Send } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { downloadVaultFile, saveFileToVault } from '../services/fileVault';
-import { evaluateWrittenSemanticConcepts } from '../services/storage';
+import {
+  evaluateWrittenSemanticConcepts,
+  getMergedWrittenBank,
+  normalizeSkillModuleId,
+} from '../services/storage';
 import { SkillModuleId, WrittenExamSubmission, WrittenSubmissionAnswer } from '../types/icdl';
 import { formatPersianDate, LEVEL_LABELS, toPersianDigits } from '../utils/assets';
+import { HorizontalPager } from './HorizontalPager';
 
 export const WrittenExamView: React.FC = () => {
   const { activeProfile, content, learningRecord, recordWrittenSubmission } = useApp();
   const [selectedModule, setSelectedModule] = useState<SkillModuleId | 'all'>('computer-essentials');
+  const [writtenLimit, setWrittenLimit] = useState<'all' | 10>('all');
   const [inProgress, setInProgress] = useState(false);
+  const [questionPage, setQuestionPage] = useState(0);
   const [answersText, setAnswersText] = useState<Record<string, string>>({});
   const [attachments, setAttachments] = useState<Record<string, { id: string; name: string; size: number }>>({});
   const [activeSubmissionView, setActiveSubmissionView] = useState<WrittenExamSubmission | null>(null);
 
   if (!activeProfile || !learningRecord) return null;
 
-  const moduleQuestions =
+  const allWrittenQuestions = getMergedWrittenBank(content.writtenQuestions, content.modules);
+  const fullModuleQuestions =
     selectedModule === 'all'
-      ? content.writtenQuestions.slice(0, 7)
-      : content.writtenQuestions.filter((q) => q.moduleId === selectedModule);
+      ? allWrittenQuestions.slice(0, 7)
+      : allWrittenQuestions.filter(
+          (q) => normalizeSkillModuleId(q.moduleId, content.modules) === selectedModule
+        );
+  const moduleQuestions =
+    selectedModule !== 'all' && writtenLimit === 10 && fullModuleQuestions.length > 10
+      ? fullModuleQuestions.slice(0, 10)
+      : fullModuleQuestions;
 
   const handleFileAttach = async (questionId: string, file?: File) => {
     if (!file) return;
@@ -54,26 +68,31 @@ export const WrittenExamView: React.FC = () => {
       moduleId: selectedModule,
       submittedAt: new Date().toISOString(),
       answers,
-      status: 'pending_review',
+      status: 'graded',
       totalMaxPoints: totalMax,
       earnedPoints: autoEarned,
+      overallFeedback: 'ارزیابی و تصحیح آزمون تشریحی به‌صورت خودکار و هوشمند بر اساس پوشش محورهای کلیدی انجام شد.',
     };
 
     recordWrittenSubmission(submission);
     setInProgress(false);
+    setQuestionPage(0);
     setAnswersText({});
     setAttachments({});
     setActiveSubmissionView(submission);
   };
 
-  if (inProgress) {
+  if (inProgress && moduleQuestions.length > 0) {
+    const safeIdx = Math.min(questionPage, moduleQuestions.length - 1);
+    const q = moduleQuestions[safeIdx];
+
     return (
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
           <div>
             <h1 className="text-lg font-bold text-slate-900 dark:text-white">آزمون تشریحی در حال انجام</h1>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              پاسخ‌ها بر اساس مفاهیم کلیدی و نه صرفاً تطابق دقیق واژگان پیش‌ارزیابی می‌شوند و نمره قطعی توسط مالک / مدیر ثبت می‌گردد.
+              جابه‌جایی افقی میان سوالات — ارزیابی و تصحیح آزمون‌ها به صورت کاملاً خودکار و هوشمند توسط خود اپلیکیشن بر اساس مفاهیم کلیدی انجام می‌شود.
             </p>
           </div>
           <button
@@ -85,57 +104,66 @@ export const WrittenExamView: React.FC = () => {
           </button>
         </div>
 
-        <div className="space-y-5">
-          {moduleQuestions.map((q, idx) => (
-            <div
-              key={q.id}
-              className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                <span>
-                  سوال {toPersianDigits(idx + 1)} · {q.topic} · سطح {LEVEL_LABELS[q.level]}
-                </span>
-                <span className="font-semibold tabular-nums text-sky-700 dark:text-sky-400">
-                  بارم: {toPersianDigits(q.maxPoints)} نمره
-                </span>
-              </div>
-              <p className="mt-2 text-sm font-bold leading-7 text-slate-900 dark:text-white">{q.prompt}</p>
-
-              <textarea
-                rows={5}
-                value={answersText[q.id] || ''}
-                onChange={(e) => setAnswersText((prev) => ({ ...prev, [q.id]: e.target.value }))}
-                placeholder="پاسخ تشریحی خود را به زبان ساده و با ذکر نکات کلیدی اینجا بنویسید..."
-                className="mt-3 w-full rounded-lg border border-slate-300 bg-white p-3 text-sm leading-7 text-slate-900 focus:border-sky-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-              />
-
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
-                  <FileUp className="h-4 w-4" />
-                  <span>
-                    {attachments[q.id]
-                      ? `فایل پیوست: ${attachments[q.id].name}`
-                      : 'پیوست فایل تکمیلی (تصویر، PDF یا سند — اختیاری)'}
-                  </span>
-                  <input
-                    type="file"
-                    onChange={(e) => handleFileAttach(q.id, e.target.files?.[0])}
-                    className="hidden"
-                  />
-                </label>
-                <span className="text-xs text-slate-400">
-                  پاسخ پیشنهادی و راهنمای تصحیح پس از ثبت نهایی نمایش داده می‌شود.
-                </span>
-              </div>
+        <HorizontalPager
+          pages={moduleQuestions.map((item, idx) => ({
+            id: item.id,
+            label: `سوال ${toPersianDigits(idx + 1)}`,
+          }))}
+          currentIndex={safeIdx}
+          onChangeIndex={setQuestionPage}
+          prevLabel="سوال قبلی"
+          nextLabel="سوال بعدی"
+        >
+          <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span>
+                سوال {toPersianDigits(safeIdx + 1)} از {toPersianDigits(moduleQuestions.length)} · {q.topic} · سطح{' '}
+                {LEVEL_LABELS[q.level]}
+              </span>
+              <span className="font-semibold tabular-nums text-sky-700 dark:text-sky-400">
+                بارم: {toPersianDigits(q.maxPoints)} نمره
+              </span>
             </div>
-          ))}
-        </div>
+            <p className="mt-2.5 text-sm font-bold leading-7 text-slate-900 dark:text-white">{q.prompt}</p>
 
-        <div className="flex justify-end">
+            <textarea
+              rows={6}
+              value={answersText[q.id] || ''}
+              onChange={(e) => setAnswersText((prev) => ({ ...prev, [q.id]: e.target.value }))}
+              placeholder="پاسخ تشریحی خود را به زبان ساده و با ذکر نکات کلیدی اینجا بنویسید..."
+              className="mt-3 w-full rounded-lg border border-slate-300 bg-white p-3 text-sm leading-7 text-slate-900 focus:border-sky-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+            />
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
+                <FileUp className="h-4 w-4" />
+                <span>
+                  {attachments[q.id]
+                    ? `فایل پیوست: ${attachments[q.id].name}`
+                    : 'پیوست فایل تکمیلی (تصویر، PDF یا سند — اختیاری)'}
+                </span>
+                <input
+                  type="file"
+                  onChange={(e) => handleFileAttach(q.id, e.target.files?.[0])}
+                  className="hidden"
+                />
+              </label>
+              <span className="text-xs text-slate-400">
+                پاسخ پیشنهادی و راهنمای تصحیح پس از ثبت نهایی نمایش داده می‌شود.
+              </span>
+            </div>
+          </div>
+        </HorizontalPager>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <span className="text-xs text-slate-600 dark:text-slate-300">
+            سوالات پاسخ‌داده‌شده: {toPersianDigits(Object.values(answersText).filter((t) => t.trim().length > 0).length)} از{' '}
+            {toPersianDigits(moduleQuestions.length)}
+          </span>
           <button
             type="button"
             onClick={handleSubmitWritten}
-            className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-5 py-2.5 text-sm font-medium text-white hover:bg-sky-800"
+            className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-5 py-2.5 text-sm font-medium text-white hover:bg-emerald-800"
           >
             <Send className="h-4 w-4" />
             <span>ثبت نهایی آزمون تشریحی و مشاهده پاسخ پیشنهادی</span>
@@ -150,11 +178,14 @@ export const WrittenExamView: React.FC = () => {
       <div className="border-b border-slate-200 pb-4 dark:border-slate-800">
         <h1 className="text-2xl font-bold text-slate-900 dark:text-white">سامانه آزمون‌های تشریحی و مفهومی</h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          ارزیابی درک عمیق مفاهیم همراه با امکان پیوست فایل، پیش‌ارزیابی مفهومی با نمره جزئی، تصحیح مالک / مدیر و پاسخ‌نامه پیشنهادی پس از ارسال
+          ارزیابی درک عمیق مفاهیم همراه با امکان پیوست فایل، ارزیابی خودکار مفهومی و پاسخ‌نامه پیشنهادی بلافاصله پس از ارسال
         </p>
       </div>
 
-      {/* Launcher */}
+      <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-3 text-xs font-medium text-sky-900 dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-200">
+        ارزیابی و تصحیح آزمون‌ها به صورت کاملاً خودکار و هوشمند توسط خود اپلیکیشن انجام می‌شود.
+      </div>
+
       <section className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
         <h2 className="text-base font-bold text-slate-900 dark:text-white">انتخاب مهارت برای آزمون تشریحی</h2>
         <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -171,10 +202,34 @@ export const WrittenExamView: React.FC = () => {
             <option value="all">آزمون تشریحی ترکیبی (۷ سوال از کل مهارت‌ها)</option>
           </select>
 
+          {selectedModule !== 'all' && fullModuleQuestions.length > 10 && (
+            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setWrittenLimit('all')}
+                className={`rounded-md px-2.5 py-1.5 font-medium ${
+                  writtenLimit === 'all' ? 'bg-sky-700 text-white' : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                کل سؤالات فصل ({toPersianDigits(fullModuleQuestions.length)})
+              </button>
+              <button
+                type="button"
+                onClick={() => setWrittenLimit(10)}
+                className={`rounded-md px-2.5 py-1.5 font-medium ${
+                  writtenLimit === 10 ? 'bg-sky-700 text-white' : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                ۱۰ سؤال منتخب
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={() => {
               setActiveSubmissionView(null);
+              setQuestionPage(0);
               setInProgress(true);
             }}
             className="rounded-lg bg-sky-700 px-5 py-2.5 text-sm font-medium text-white hover:bg-sky-800 whitespace-nowrap shrink-0"
@@ -184,7 +239,6 @@ export const WrittenExamView: React.FC = () => {
         </div>
       </section>
 
-      {/* Active Submission Review (Revealed only after submission) */}
       {activeSubmissionView && (
         <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
@@ -194,8 +248,8 @@ export const WrittenExamView: React.FC = () => {
               </h2>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {activeSubmissionView.status === 'graded'
-                  ? `تصحیح‌شده توسط مالک / مدیر — نمره نهایی: ${toPersianDigits(activeSubmissionView.earnedPoints)} از ${toPersianDigits(activeSubmissionView.totalMaxPoints)}`
-                  : `در انتظار تصحیح نهایی مالک / مدیر — برآورد اولیه پوشش مفاهیم: ${toPersianDigits(activeSubmissionView.earnedPoints)} از ${toPersianDigits(activeSubmissionView.totalMaxPoints)}`}
+                  ? `ارزیابی نهایی ثبت‌شده — نمره نهایی: ${toPersianDigits(activeSubmissionView.earnedPoints)} از ${toPersianDigits(activeSubmissionView.totalMaxPoints)}`
+                  : `ارزیابی خودکار مفهومی توسط اپلیکیشن: ${toPersianDigits(activeSubmissionView.earnedPoints)} از ${toPersianDigits(activeSubmissionView.totalMaxPoints)}`}
               </p>
             </div>
             <button
@@ -209,12 +263,12 @@ export const WrittenExamView: React.FC = () => {
 
           {activeSubmissionView.overallFeedback && (
             <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs leading-6 text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
-              <strong>بازخورد کلی مالک / مدیر:</strong> {activeSubmissionView.overallFeedback}
+              <strong>جمع‌بندی ارزیابی:</strong> {activeSubmissionView.overallFeedback}
             </div>
           )}
 
           {activeSubmissionView.answers.map((ans, idx) => {
-            const q = content.writtenQuestions.find((x) => x.id === ans.questionId);
+            const q = allWrittenQuestions.find((x) => x.id === ans.questionId);
             if (!q) return null;
             return (
               <div key={ans.questionId} className="space-y-3 rounded-lg border border-slate-200 p-4 dark:border-slate-800">
@@ -224,7 +278,7 @@ export const WrittenExamView: React.FC = () => {
                   </span>
                   <span className="shrink-0 font-semibold tabular-nums text-sky-700 dark:text-sky-400">
                     {ans.instructorScore !== undefined
-                      ? `نمره مالک / مدیر: ${toPersianDigits(ans.instructorScore)} از ${toPersianDigits(q.maxPoints)}`
+                      ? `نمره ثبت‌شده: ${toPersianDigits(ans.instructorScore)} از ${toPersianDigits(q.maxPoints)}`
                       : `پوشش مفهومی: ${toPersianDigits(ans.autoMatchedConcepts)} از ${toPersianDigits(ans.totalConceptGroups)} محور`}
                   </span>
                 </div>
@@ -247,7 +301,7 @@ export const WrittenExamView: React.FC = () => {
 
                 {ans.instructorFeedback && (
                   <div className="text-xs leading-6 text-emerald-800 dark:text-emerald-300">
-                    <strong>توضیح مالک / مدیر:</strong> {ans.instructorFeedback}
+                    <strong>توضیح تکمیلی:</strong> {ans.instructorFeedback}
                   </div>
                 )}
 
@@ -260,7 +314,6 @@ export const WrittenExamView: React.FC = () => {
         </section>
       )}
 
-      {/* Submission History */}
       <section className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
         <h2 className="text-base font-bold text-slate-900 dark:text-white">سوابق آزمون‌های تشریحی شما</h2>
         {learningRecord.writtenSubmissions.length === 0 ? (
@@ -287,9 +340,9 @@ export const WrittenExamView: React.FC = () => {
                           تصحیح‌شده ({toPersianDigits(sub.earnedPoints)} از {toPersianDigits(sub.totalMaxPoints)})
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 font-medium text-amber-700 dark:text-amber-400">
+                        <span className="inline-flex items-center gap-1 font-medium text-sky-700 dark:text-sky-400">
                           <Clock className="h-3.5 w-3.5" />
-                          در انتظار نمره مالک / مدیر (پیش‌ارزیابی: {toPersianDigits(sub.earnedPoints)})
+                          ارزیابی خودکار اپلیکیشن: {toPersianDigits(sub.earnedPoints)} از {toPersianDigits(sub.totalMaxPoints)}
                         </span>
                       )}
                     </div>

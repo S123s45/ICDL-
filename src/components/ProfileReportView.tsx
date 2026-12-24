@@ -41,6 +41,7 @@ export const ProfileReportView: React.FC = () => {
     openLesson,
     setActiveSection,
     resetMyProgressWithBackup,
+    applyContentUpdatePackage,
     importBackupJson,
   } = useApp();
   const [recoveryNotice, setRecoveryNotice] = useState('');
@@ -275,10 +276,30 @@ export const ProfileReportView: React.FC = () => {
   const handleRestoreBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    const res = importBackupJson(text);
-    setRecoveryNotice(res.message);
-    e.target.value = '';
+    try {
+      const text = await file.text();
+      let isContentUpdate = false;
+      try {
+        const probe = JSON.parse(text) as { scope?: string };
+        isContentUpdate = probe?.scope === 'content_update';
+      } catch {
+        // handled by importBackupJson
+      }
+      if (isContentUpdate) {
+        const res = await applyContentUpdatePackage(text);
+        setRecoveryNotice(res.ok ? `${res.message} در حال تازه‌سازی برنامه...` : res.message);
+        if (res.ok) {
+          window.setTimeout(() => {
+            window.location.reload();
+          }, 900);
+        }
+      } else {
+        const res = importBackupJson(text);
+        setRecoveryNotice(res.message);
+      }
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const renderCertificateCard = () => (
@@ -286,12 +307,12 @@ export const ProfileReportView: React.FC = () => {
       <div className="mb-4 flex items-center justify-between gap-4">
         <h2 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
           <Award className="h-5 w-5 text-sky-700 dark:text-sky-400" />
-          <span>گواهی پایان دوره مهارت‌های هفت‌گانه ICDL (ویژه آکادمی خانگی)</span>
+          <span>گواهی پایان دوره مهارت‌های هفت‌گانه ICDL (ویژه آکادمی هوشمند ICDL)</span>
         </h2>
         {learningRecord.certificateApproved && (
           <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
             <CheckCircle2 className="h-4 w-4" />
-            تأییدشده توسط مالک / مدیر برنامه
+            تأییدشده در سامانه هوشمند
           </span>
         )}
       </div>
@@ -305,10 +326,10 @@ export const ProfileReportView: React.FC = () => {
             className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-35"
           />
           <div className="relative z-10 mx-auto max-w-2xl space-y-4">
-            <div className="text-xs font-semibold text-sky-900">آکادمی خانگی آموزش مهارت‌های رایانه</div>
+            <div className="text-xs font-semibold text-sky-900">آکادمی هوشمند ICDL · آموزش تخصصی مهارت‌های رایانه</div>
             <h3 className="text-2xl font-extrabold text-slate-900 sm:text-3xl">گواهی پایان دوره ICDL</h3>
             <p className="text-sm leading-8 text-slate-700">
-              بدینوسیله گواهی می‌شود <strong className="text-base text-slate-950">{activeProfile.name}</strong> دوره جامع مهارت‌های هفت‌گانه رایانه ({content.config.frameworkLabel}) شامل مبانی رایانه، اینترنت، Word، Excel، PowerPoint، Access و مهارت‌های دیجیتال را با موفقیت به پایان رسانده است.
+              بدینوسیله گواهی می‌شود <strong className="text-base text-slate-950">{activeProfile.name}</strong> دوره جامع مهارت‌های هفت‌گانه رایانه ({content.config.frameworkLabel}) شامل مبانی رایانه، اینترنت، Word، Excel، PowerPoint، Access و مهارت‌های دیجیتال را در <strong>آکادمی هوشمند ICDL</strong> با موفقیت به پایان رسانده است.
             </p>
             <div className="flex flex-wrap items-center justify-around gap-4 border-t border-slate-300/80 pt-5 text-xs text-slate-700">
               <div>
@@ -322,15 +343,41 @@ export const ProfileReportView: React.FC = () => {
                 <div className="mt-1 font-bold tabular-nums">{toPersianDigits(overallLessonPct)}٪</div>
               </div>
               <div>
-                <div className="text-slate-500">تأییدکننده (مالک / مدیر)</div>
-                <div className="mt-1 font-bold">{learningRecord.certificateApprovedBy || 'مالک برنامه'}</div>
+                <div className="text-slate-500">تأییدکننده</div>
+                <div className="mt-1 font-bold">{learningRecord.certificateApprovedBy || 'سیستم هوشمند آکادمی'}</div>
+              </div>
+              <div className="flex flex-col items-center">
+                <svg
+                  viewBox="0 0 136 136"
+                  className="h-24 w-24 -rotate-6 text-sky-800 drop-shadow-xs"
+                  role="img"
+                  aria-label="مهر رسمی آکادمی هوشمند ICDL"
+                >
+                  <circle cx="68" cy="68" r="62" fill="#F0F9FF" fillOpacity="0.88" stroke="#0369A1" strokeWidth="3" />
+                  <circle cx="68" cy="68" r="55" fill="none" stroke="#0369A1" strokeWidth="1.2" strokeDasharray="3 3" />
+                  <circle cx="68" cy="68" r="40" fill="none" stroke="#0284C7" strokeWidth="1.2" />
+                  <path d="M68 17 L70 22 L75 22 L71 25 L72.5 30 L68 27 L63.5 30 L65 25 L61 22 L66 22 Z" fill="#D97706" />
+                  <rect x="30" y="54" width="76" height="28" rx="6" fill="#0369A1" />
+                  <text x="68" y="67" textAnchor="middle" fill="#FFFFFF" fontSize="9.5" fontWeight="800">
+                    آکادمی هوشمند
+                  </text>
+                  <text x="68" y="78" textAnchor="middle" fill="#FDE68A" fontSize="10.5" fontWeight="800">
+                    ICDL
+                  </text>
+                  <text x="68" y="96" textAnchor="middle" fill="#075985" fontSize="7.5" fontWeight="700">
+                    تأیید رسمی پایان دوره
+                  </text>
+                  <text x="68" y="114" textAnchor="middle" fill="#0369A1" fontSize="7" fontWeight="700">
+                    ★ استاندارد مهارت‌های هفت‌گانه ★
+                  </text>
+                </svg>
               </div>
             </div>
           </div>
         </div>
       ) : (
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-5 text-sm leading-7 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
-          گواهی پایان دوره پس از تکمیل مهارت‌ها و تأیید مالک / مدیر در پنل مدیریت صادر و قابل چاپ می‌شود. (توجه: این گواهی صرفاً یادبود آموزشی شخصی و خانوادگی است و گواهی‌نامه رسمی بین‌المللی نیست.)
+          گواهی پایان دوره پس از تکمیل مهارت‌ها و ثبت تأیید در سامانه صادر و قابل چاپ می‌شود. (توجه: این گواهی صرفاً یادبود آموزشی شخصی و خودارزیابی است و گواهی‌نامه رسمی بین‌المللی نیست.)
         </div>
       )}
     </section>
@@ -417,7 +464,7 @@ export const ProfileReportView: React.FC = () => {
               کارنامه و تحلیل آماری پیشرفت: {activeProfile.name}
             </h1>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <span>{activeProfile.role === 'admin' ? 'مالک و مدیر برنامه' : 'دانشجو'}</span>
+              <span>مهارت‌جو</span>
               <span aria-hidden="true">·</span>
               <span>تاریخ عضویت: {formatPersianDate(activeProfile.createdAt)}</span>
               <span aria-hidden="true">·</span>
@@ -574,7 +621,7 @@ export const ProfileReportView: React.FC = () => {
               <section className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/50 p-5 dark:border-sky-900/60 dark:bg-sky-950/20">
                 <div>
                   <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                    مرور دوباره از اولین درس و بازیابی پیشرفت دانشجو
+                    مرور دوباره از اولین درس و بازیابی پیشرفت مهارت‌جو
                   </h2>
                   <p className="mt-1 text-xs leading-6 text-slate-600 dark:text-slate-300">
                     می‌توانید تمامی درس‌ها را بدون پاک کردن سوابق از اولین درس مرور کنید، یا پیش از بازنشانی پیشرفت، یک نسخه پشتیبان خودکار ذخیره کرده و در صورت نیاز دوباره بازیابی کنید.

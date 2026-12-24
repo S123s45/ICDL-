@@ -21,6 +21,13 @@ const result = await esbuild.build({
   jsx: 'automatic',
   target: ['es2020'],
   write: false,
+  loader: {
+    '.jpg': 'dataurl',
+    '.jpeg': 'dataurl',
+    '.png': 'dataurl',
+    '.svg': 'dataurl',
+    '.webp': 'dataurl',
+  },
   define: {
     'process.env.NODE_ENV': '"production"',
   },
@@ -33,7 +40,7 @@ const html = `<!doctype html>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>آکادمی خانگی ICDL (نسخه کامل تک‌فایل آفلاین)</title>
+    <title>آکادمی هوشمند ICDL (نسخه کامل تک‌فایل آفلاین)</title>
     <style>
       ${cssContent}
       body { font-family: 'Vazirmatn', Tahoma, system-ui, -apple-system, 'Segoe UI', sans-serif; }

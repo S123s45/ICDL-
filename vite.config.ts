@@ -15,8 +15,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'آکادمی خانگی ICDL',
-          short_name: 'آکادمی ICDL',
+          name: 'آکادمی هوشمند ICDL',
+          short_name: 'آکادمی هوشمند ICDL',
           description: 'آموزش جامع، تمرین عملی و آزمون مهارت‌های هفت‌گانه ICDL ویژه خانواده و دوستان با پشتیبانی آفلاین',
           lang: 'fa',
           dir: 'rtl',
@@ -49,8 +49,13 @@ export default defineConfig(() => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2}'],
           globIgnores: ['**/app-version.json', '**/ICDL-Academy-Offline.html'],
+          navigateFallbackDenylist: [/^\/__\/auth/],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
+            {
+              urlPattern: /\/__\/auth\/.*/i,
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: /\/app-version\.json/i,
               handler: 'NetworkOnly',
@@ -76,6 +81,20 @@ export default defineConfig(() => {
                 cacheName: 'gstatic-fonts-cache',
                 expiration: {
                   maxEntries: 10,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/api\.dicebear\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'dicebear-avatars-cache',
+                expiration: {
+                  maxEntries: 30,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Lock, MessageSquarePlus, Send } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { StudentFeedbackItem } from '../types/icdl';
-import { formatPersianDate, toPersianDigits } from '../utils/assets';
+import { formatPersianDateTime, toPersianDigits } from '../utils/assets';
 import { Card, PageHeader } from './CommonUI';
 
 const CATEGORIES: StudentFeedbackItem['category'][] = [
@@ -22,23 +22,22 @@ export const FeedbackView: React.FC = () => {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (message.trim().length < 5) return;
-    submitStudentFeedback(category, message);
+    submitStudentFeedback(category, message.trim());
     setMessage('');
   };
 
   return (
     <div className="space-y-5">
       <PageHeader
-        title="ارسال نظرات و پیشنهادات دانشجو"
-        subtitle="پیشنهاد، درخواست درس یا اشکال احتمالی را برای بهبود برنامه ارسال کنید."
+        title="ثبت نظرات و پیشنهادات مهارت‌جو"
+        subtitle="پیشنهاد، درخواست درس یا گزارش خطا را برای بهبود محتوای آموزشی سامانه ثبت کنید."
       />
 
       <Card className="p-4 sm:p-5 space-y-4">
         <div className="flex items-start gap-2.5 p-3 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-900 text-xs text-sky-900 dark:text-sky-100">
           <Lock className="w-4 h-4 shrink-0 mt-0.5 text-sky-700 dark:text-sky-300" />
           <p className="leading-relaxed">
-            نظرات و پیشنهادات ثبت‌شده در این بخش محرمانه است و <strong>فقط برای مالک و مدیر برنامه</strong> قابل
-            مشاهده خواهد بود؛ سایر دانشجویان به پیام‌های شما دسترسی ندارند.
+            نظرات و پیشنهادات ثبت‌شده در این بخش به‌صورت خصوصی در سامانه ذخیره می‌شوند تا برای ارتقای کیفیت درس‌ها استفاده شوند؛ سایر مهارت‌جویان به پیام‌های شما دسترسی ندارند. همچنین تصحیح و ارزیابی آزمون‌ها به‌صورت کاملاً خودکار توسط سیستم هوشمند برنامه انجام می‌شود.
           </p>
         </div>
 
@@ -83,8 +82,8 @@ export const FeedbackView: React.FC = () => {
             disabled={message.trim().length < 5}
             className="min-h-[44px] px-5 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-sm font-semibold disabled:opacity-50 inline-flex items-center gap-2"
           >
-            <Send className="w-4 h-4" />
-            <span>ارسال به مالک و مدیر برنامه</span>
+            <Send className="w-4 h-4 shrink-0" />
+            <span>ثبت نظر و پیشنهاد</span>
           </button>
         </form>
       </Card>
@@ -109,9 +108,9 @@ export const FeedbackView: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-semibold text-slate-800 dark:text-slate-200">{fb.category}</span>
                   <span className="text-slate-500 dark:text-slate-400">
-                    {formatPersianDate(fb.createdAt)} ·{' '}
+                    {formatPersianDateTime(fb.createdAt)} ·{' '}
                     <span className={fb.reviewedByOwner ? 'text-emerald-600 font-semibold' : 'text-amber-600'}>
-                      {fb.reviewedByOwner ? 'بررسی‌شده توسط مالک' : 'در انتظار بررسی مالک'}
+                      {fb.reviewedByOwner ? 'بررسی‌شده در سامانه' : 'ثبت‌شده در سامانه'}
                     </span>
                   </span>
                 </div>

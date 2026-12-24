@@ -17,9 +17,11 @@ import {
   DriveAuthExpiredError,
   DriveHtmlFileItem,
   deleteDriveFile,
+  formatGoogleSignInError,
   googleDriveSignIn,
   googleDriveSignOut,
   initGoogleDriveAuth,
+  isRunningInIframe,
   isSafeHttpsUrl,
   listAppDriveHtmlFiles,
   uploadHtmlToGoogleDrive,
@@ -36,6 +38,9 @@ export const GoogleDriveExportCard: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [suggestNewTab, setSuggestNewTab] = useState(false);
+  const inIframe = isRunningInIframe();
+  const currentTabUrl = typeof window !== 'undefined' && isSafeHttpsUrl(window.location.href) ? window.location.href : null;
 
   const [exportFileName, setExportFileName] = useState<'index.html' | 'ICDL-Academy-Offline.html'>('index.html');
   const [downloadingLocal, setDownloadingLocal] = useState(false);
@@ -85,11 +90,16 @@ export const GoogleDriveExportCard: React.FC = () => {
         setIsCheckingAuth(false);
         void fetchDriveFiles(accessToken);
       },
-      () => {
+      (redirectErr) => {
         setUser(null);
         setToken(null);
         setNeedsAuth(true);
         setIsCheckingAuth(false);
+        if (redirectErr) {
+          const parsed = formatGoogleSignInError(redirectErr);
+          setAuthNotice(parsed.message);
+          setSuggestNewTab(parsed.suggestNewTab);
+        }
       }
     );
     return unsubscribe;
@@ -98,17 +108,23 @@ export const GoogleDriveExportCard: React.FC = () => {
   const handleGoogleLogin = async () => {
     setIsLoggingIn(true);
     setAuthNotice(null);
+    setSuggestNewTab(false);
     setDriveError(null);
     try {
       const result = await googleDriveSignIn();
+      if (result && 'redirected' in result) {
+        return;
+      }
       if (result) {
         setUser(result.user);
         setToken(result.accessToken);
         setNeedsAuth(false);
         await fetchDriveFiles(result.accessToken);
       }
-    } catch {
-      setAuthNotice('ورود با حساب گوگل لغو شد یا پنجره بازشو مسدود بود. لطفاً پاپ‌آپ مرورگر را مجاز کرده و دوباره امتحان کنید.');
+    } catch (err) {
+      const parsed = formatGoogleSignInError(err);
+      setAuthNotice(parsed.message);
+      setSuggestNewTab(parsed.suggestNewTab);
     } finally {
       setIsLoggingIn(false);
     }
@@ -269,7 +285,34 @@ export const GoogleDriveExportCard: React.FC = () => {
               با ورود به حساب گوگل، برنامه فقط به فایل‌هایی که خودش می‌سازد دسترسی دارد و فایل کامل <span className="font-mono-code">index.html</span> را با اجازه شما مستقیماً در Google Drive شما ذخیره می‌کند.
             </p>
             {authNotice && (
-              <p className="text-xs font-medium text-rose-600 dark:text-rose-400">{authNotice}</p>
+              <div className="space-y-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
+                <p className="leading-6 font-medium">{authNotice}</p>
+                {currentTabUrl && (suggestNewTab || inIframe) && (
+                  <a
+                    href={currentTabUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>باز کردن برنامه در تب مستقل مرورگر</span>
+                  </a>
+                )}
+              </div>
+            )}
+            {!authNotice && inIframe && currentTabUrl && (
+              <p className="text-[11px] leading-5 text-slate-500 dark:text-slate-400">
+                نکته برای گوشی: اگر مرورگر پنجره ورود گوگل را مسدود کرد،{' '}
+                <a
+                  href={currentTabUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-semibold text-sky-700 underline dark:text-sky-400"
+                >
+                  برنامه را در تب جدید باز کنید
+                </a>
+                .
+              </p>
             )}
           </div>
 

@@ -1,15 +1,30 @@
-import React, { useState } from 'react';
-import { CloudUpload, Download, ImagePlus, Lock, Plus, ShieldCheck, Trash2, Upload, UserCheck, Users, X } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Check, CloudUpload, Download, ImagePlus, Lock, Plus, ShieldCheck, Trash2, Upload, UserCheck, Users, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { downloadStandaloneIndexHtml } from '../services/htmlExporter';
-import { UserProfile, UserRole } from '../types/icdl';
-import { AVATAR_PRESETS, formatPersianDate, resizeAvatarImageFile } from '../utils/assets';
-import { ProfileAvatar, PWAInstallButton, ResilientImage } from './CommonUI';
+import { UserProfile } from '../types/icdl';
+import {
+  AVATAR_PRESETS,
+  FEMALE_AVATAR_PRESETS,
+  formatPersianDate,
+  MALE_AVATAR_PRESETS,
+  resizeAvatarImageFile,
+} from '../utils/assets';
+import { DiceBearAvatar, ProfileAvatar, PWAInstallButton, ResilientImage } from './CommonUI';
 import { GoogleDriveExportCard } from './GoogleDriveExportCard';
-import { HumanAvatarSvg } from './VisualDiagrams';
 
 export const ProfileGate: React.FC = () => {
-  const { profiles, loginProfile, createProfile, importBackupJson } = useApp();
+  const {
+    profiles,
+    loginProfile,
+    createProfile,
+    applyContentUpdatePackage,
+    importBackupJson,
+    adminSessionUnlocked,
+    openOwnerAuthModal,
+    setActiveSection,
+  } = useApp();
+  const titleTapTimestampsRef = useRef<number[]>([]);
   const [selectedProfile, setSelectedProfile] = useState<UserProfile | null>(null);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
@@ -18,7 +33,6 @@ export const ProfileGate: React.FC = () => {
   const [newName, setNewName] = useState('');
   const [newAvatar, setNewAvatar] = useState<string>(AVATAR_PRESETS[0].id);
   const [newAvatarDataUrl, setNewAvatarDataUrl] = useState<string | undefined>(undefined);
-  const [newRole, setNewRole] = useState<UserRole>('learner');
   const [newPin, setNewPin] = useState('');
   const [formError, setFormError] = useState('');
   const [importMessage, setImportMessage] = useState('');
@@ -60,7 +74,7 @@ export const ProfileGate: React.FC = () => {
     e.preventDefault();
     setFormError('');
     if (newName.trim().length < 2) {
-      setFormError('لطفاً نام دانشجو را حداقل ۲ حرف وارد کنید.');
+      setFormError('لطفاً نام مهارت‌جو را حداقل ۲ حرف وارد کنید.');
       return;
     }
     if (newPin.trim() && !/^\d{4,6}$/.test(newPin.trim())) {
@@ -71,7 +85,7 @@ export const ProfileGate: React.FC = () => {
       name: newName,
       avatarId: newAvatar,
       avatarDataUrl: newAvatarDataUrl,
-      role: newRole,
+      role: 'learner',
       pin: newPin,
     });
     await loginProfile(created.id, newPin);
@@ -80,10 +94,30 @@ export const ProfileGate: React.FC = () => {
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    const result = importBackupJson(text);
-    setImportMessage(result.message);
-    e.target.value = '';
+    try {
+      const text = await file.text();
+      let isContentUpdate = false;
+      try {
+        const probe = JSON.parse(text) as { scope?: string };
+        isContentUpdate = probe?.scope === 'content_update';
+      } catch {
+        // handled by importBackupJson
+      }
+      if (isContentUpdate) {
+        const res = await applyContentUpdatePackage(text);
+        setImportMessage(res.ok ? `${res.message} در حال تازه‌سازی برنامه...` : res.message);
+        if (res.ok) {
+          window.setTimeout(() => {
+            window.location.reload();
+          }, 900);
+        }
+      } else {
+        const result = importBackupJson(text);
+        setImportMessage(result.message);
+      }
+    } finally {
+      e.target.value = '';
+    }
   };
 
   return (
@@ -91,11 +125,26 @@ export const ProfileGate: React.FC = () => {
       <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:py-12">
         <header className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-5 dark:border-slate-800">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              آکادمی خانگی ICDL
+            <h1
+              onClick={() => {
+                const now = Date.now();
+                const recent = [...titleTapTimestampsRef.current.filter((t) => now - t < 2500), now];
+                titleTapTimestampsRef.current = recent;
+                if (recent.length >= 5) {
+                  titleTapTimestampsRef.current = [];
+                  if (adminSessionUnlocked) {
+                    setActiveSection('admin');
+                  } else {
+                    openOwnerAuthModal();
+                  }
+                }
+              }}
+              className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white select-none"
+            >
+              آکادمی هوشمند ICDL
             </h1>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              سامانه خصوصی و آفلاین آموزش، تمرین عملی و آزمون مهارت‌های هفت‌گانه رایانه ویژه دانشجویان
+              سامانه خصوصی و آفلاین آموزش، تمرین عملی و آزمون مهارت‌های هفت‌گانه رایانه ویژه مهارت‌جویان
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -125,7 +174,7 @@ export const ProfileGate: React.FC = () => {
               <div className="mb-4 flex items-center justify-between gap-4">
                 <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">
                   <Users className="h-5 w-5 text-sky-700 dark:text-sky-400" />
-                  <span>انتخاب پروفایل دانشجو</span>
+                  <span>انتخاب پروفایل مهارت‌جو</span>
                 </h2>
                 <button
                   type="button"
@@ -136,7 +185,7 @@ export const ProfileGate: React.FC = () => {
                   className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-sky-800 whitespace-nowrap shrink-0 dark:bg-sky-600 dark:hover:bg-sky-500"
                 >
                   <Plus className="h-4 w-4" />
-                  <span>{showCreateForm ? 'بازگشت به فهرست' : 'ایجاد پروفایل دانشجوی جدید'}</span>
+                  <span>{showCreateForm ? 'بازگشت به فهرست' : 'ایجاد پروفایل مهارت‌جوی جدید'}</span>
                 </button>
               </div>
 
@@ -159,7 +208,7 @@ export const ProfileGate: React.FC = () => {
                         <div>
                           <div className="font-semibold text-slate-900 dark:text-white">{profile.name}</div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                            <span>{profile.role === 'admin' ? 'مالک و مدیر برنامه' : 'دانشجو'}</span>
+                            <span>مهارت‌جو</span>
                             <span aria-hidden="true">·</span>
                             <span>ایجاد: {formatPersianDate(profile.createdAt)}</span>
                             {profile.isDemoSample && (
@@ -226,7 +275,7 @@ export const ProfileGate: React.FC = () => {
                 >
                   <div>
                     <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                      نام دانشجو
+                      نام مهارت‌جو
                     </label>
                     <input
                       type="text"
@@ -238,40 +287,10 @@ export const ProfileGate: React.FC = () => {
                     />
                   </div>
 
-                  <div>
-                    <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                      نقش کاربری
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setNewRole('learner')}
-                        className={`min-h-[42px] rounded-lg border px-3 py-2 text-xs font-medium transition ${
-                          newRole === 'learner'
-                            ? 'border-sky-700 bg-sky-50 text-sky-900 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-200'
-                            : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        دانشجو (دسترسی یادگیری)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setNewRole('admin')}
-                        className={`min-h-[42px] rounded-lg border px-3 py-2 text-xs font-medium transition ${
-                          newRole === 'admin'
-                            ? 'border-sky-700 bg-sky-50 text-sky-900 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-200'
-                            : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        مالک / مدیر برنامه
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="space-y-2.5">
+                  <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                        انتخاب آواتار انسانی (۱۲ شخصیت پیش‌فرض) یا عکس از گالری
+                        انتخاب آواتار مدرن (۶ خانم و ۶ آقا) یا عکس از گالری
                       </label>
                       <div className="flex items-center gap-2">
                         <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300">
@@ -296,43 +315,121 @@ export const ProfileGate: React.FC = () => {
                       <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-2.5 dark:border-emerald-900 dark:bg-emerald-950/30">
                         <img src={newAvatarDataUrl} alt="پیش‌نمایش آواتار" className="h-12 w-12 rounded-full object-cover" />
                         <span className="text-xs text-emerald-900 dark:text-emerald-200">
-                          تصویر گالری انتخاب شد و روی پروفایل دانشجو جایگزین می‌شود.
+                          تصویر گالری انتخاب شد و روی پروفایل مهارت‌جو جایگزین می‌شود.
                         </span>
                       </div>
                     )}
 
-                    <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
-                      {AVATAR_PRESETS.map((preset) => {
-                        const selected = !newAvatarDataUrl && newAvatar === preset.id;
-                        return (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            onClick={() => {
-                              setNewAvatarDataUrl(undefined);
-                              setNewAvatar(preset.id);
-                            }}
-                            className={`flex flex-col items-center gap-1 rounded-xl border p-2 transition ${
-                              selected
-                                ? 'border-sky-600 bg-sky-50 ring-2 ring-sky-600 dark:border-sky-400 dark:bg-sky-950/40'
-                                : 'border-slate-200 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800'
-                            }`}
-                          >
-                            <div className="h-11 w-11 overflow-hidden rounded-full">
-                              <HumanAvatarSvg preset={preset} className="w-full h-full" />
-                            </div>
-                            <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
-                              {preset.label}
-                            </span>
-                          </button>
-                        );
-                      })}
+                    <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/40">
+                      <div>
+                        <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                          <span className="h-2 w-2 rounded-full bg-rose-500" />
+                          <span>آواتارهای خانم (۶ عدد)</span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2.5">
+                          {FEMALE_AVATAR_PRESETS.map((preset) => {
+                            const selected = !newAvatarDataUrl && newAvatar === preset.id;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() => {
+                                  setNewAvatarDataUrl(undefined);
+                                  setNewAvatar(preset.id);
+                                }}
+                                className={`flex flex-col items-center gap-1.5 rounded-xl border bg-white p-2.5 transition dark:bg-slate-900 ${
+                                  selected
+                                    ? 'border-2 border-blue-600 bg-blue-50/70 ring-2 ring-blue-500/35 dark:border-blue-400 dark:bg-blue-950/40'
+                                    : 'border-slate-200 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                <div className="relative h-14 w-14">
+                                  <div
+                                    className={`h-full w-full overflow-hidden rounded-full transition ${
+                                      selected ? 'ring-2 ring-blue-600 ring-offset-2 dark:ring-blue-400 dark:ring-offset-slate-900' : ''
+                                    }`}
+                                  >
+                                    <DiceBearAvatar preset={preset} alt={preset.label} className="h-full w-full" />
+                                  </div>
+                                  {selected && (
+                                    <span
+                                      aria-hidden="true"
+                                      className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-emerald-500 text-white shadow-sm dark:border-slate-900"
+                                    >
+                                      <Check className="h-3 w-3 stroke-[3]" />
+                                    </span>
+                                  )}
+                                </div>
+                                <span
+                                  className={`text-[11px] font-medium ${
+                                    selected ? 'font-bold text-blue-700 dark:text-blue-300' : 'text-slate-700 dark:text-slate-200'
+                                  }`}
+                                >
+                                  {preset.label}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="border-t border-slate-200 pt-3 dark:border-slate-800">
+                        <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-bold text-sky-700 dark:text-sky-300">
+                          <span className="h-2 w-2 rounded-full bg-sky-600" />
+                          <span>آواتارهای آقا (۶ عدد)</span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2.5">
+                          {MALE_AVATAR_PRESETS.map((preset) => {
+                            const selected = !newAvatarDataUrl && newAvatar === preset.id;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() => {
+                                  setNewAvatarDataUrl(undefined);
+                                  setNewAvatar(preset.id);
+                                }}
+                                className={`flex flex-col items-center gap-1.5 rounded-xl border bg-white p-2.5 transition dark:bg-slate-900 ${
+                                  selected
+                                    ? 'border-2 border-blue-600 bg-blue-50/70 ring-2 ring-blue-500/35 dark:border-blue-400 dark:bg-blue-950/40'
+                                    : 'border-slate-200 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                <div className="relative h-14 w-14">
+                                  <div
+                                    className={`h-full w-full overflow-hidden rounded-full transition ${
+                                      selected ? 'ring-2 ring-blue-600 ring-offset-2 dark:ring-blue-400 dark:ring-offset-slate-900' : ''
+                                    }`}
+                                  >
+                                    <DiceBearAvatar preset={preset} alt={preset.label} className="h-full w-full" />
+                                  </div>
+                                  {selected && (
+                                    <span
+                                      aria-hidden="true"
+                                      className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-emerald-500 text-white shadow-sm dark:border-slate-900"
+                                    >
+                                      <Check className="h-3 w-3 stroke-[3]" />
+                                    </span>
+                                  )}
+                                </div>
+                                <span
+                                  className={`text-[11px] font-medium ${
+                                    selected ? 'font-bold text-blue-700 dark:text-blue-300' : 'text-slate-700 dark:text-slate-200'
+                                  }`}
+                                >
+                                  {preset.label}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
                   </div>
 
                   <div>
                     <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                      رمز پین خصوصی (اختیاری — ۴ تا ۶ رقم برای محافظت از پرونده دانشجو)
+                      رمز پین خصوصی (اختیاری — ۴ تا ۶ رقم برای محافظت از پرونده مهارت‌جو)
                     </label>
                     <input
                       type="password"
@@ -387,7 +484,7 @@ export const ProfileGate: React.FC = () => {
                     مسیر یادگیری جامع، ساده و کاملاً آفلاین
                   </h3>
                   <p className="mt-2 text-sm leading-7 text-slate-600 dark:text-slate-400">
-                    هر دانشجو پرونده یادگیری، آواتار یا عکس دلخواه، پیشرفت دروس، کارنامه آزمون‌ها و تکالیف عملی مستقل دارد و با یک بار دانلود فایل‌ها می‌تواند بدون نیاز به اینترنت مطالعه کند.
+                    هر مهارت‌جو پرونده یادگیری، آواتار یا عکس دلخواه، پیشرفت دروس، کارنامه آزمون‌ها و تکالیف عملی مستقل دارد و با یک بار دانلود فایل‌ها می‌تواند بدون نیاز به اینترنت مطالعه کند.
                   </p>
                 </div>
                 <div className="mt-4 border-t border-slate-200 pt-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
