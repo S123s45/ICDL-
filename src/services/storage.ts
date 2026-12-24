@@ -749,17 +749,18 @@ export function syncLessonsWithVideos(
   return { lessons: normalizedLessons, videos: normalizedVideos };
 }
 
-export function getDefaultContentStore(): CustomContentStore {
+export function getDefaultContentStore(options?: { lazyBanks?: boolean }): CustomContentStore {
+  const lazyBanks = Boolean(options?.lazyBanks);
   const synced = syncLessonsWithVideos([...LESSONS_PART_1, ...LESSONS_PART_2], DEFAULT_VIDEOS);
   return {
     config: DEFAULT_CURRICULUM_CONFIG,
     modules: DEFAULT_MODULES,
     lessons: synced.lessons,
     videos: synced.videos,
-    exercises: DEFAULT_EXERCISES,
-    mcqQuestions: DEFAULT_MCQ_QUESTIONS,
-    writtenQuestions: DEFAULT_WRITTEN_QUESTIONS,
-    practicalTasks: DEFAULT_PRACTICAL_TASKS,
+    exercises: lazyBanks ? [] : DEFAULT_EXERCISES,
+    mcqQuestions: lazyBanks ? [] : DEFAULT_MCQ_QUESTIONS,
+    writtenQuestions: lazyBanks ? [] : DEFAULT_WRITTEN_QUESTIONS,
+    practicalTasks: lazyBanks ? [] : DEFAULT_PRACTICAL_TASKS,
     libraryMedia: [],
   };
 }
@@ -1195,14 +1196,20 @@ function mergeExercisesWithDefaults(
   return [...mergedDefaults, ...customExercises];
 }
 
-export function loadContentStore(): CustomContentStore {
+export function loadContentStore(options?: { lazyBanks?: boolean }): CustomContentStore {
+  const lazyBanks = Boolean(options?.lazyBanks);
   hydrateEmbeddedSeedSync();
-  const defaults = getDefaultContentStore();
+  const defaults = getDefaultContentStore({ lazyBanks });
   const defaultVideosById = new Map(defaults.videos.map((v) => [v.id, v]));
-  const questionBackup = loadCustomQuestionsBackup();
+  const questionBackup = lazyBanks
+    ? { mcq: [], written: [], deletedMcqIds: [], deletedWrittenIds: [] }
+    : loadCustomQuestionsBackup();
   try {
     const raw = localStorage.getItem(KEYS.CONTENT);
     if (!raw) {
+      if (lazyBanks) {
+        return defaults;
+      }
       return {
         ...defaults,
         mcqQuestions: mergeQuestionsWithBackup(
@@ -1242,22 +1249,28 @@ export function loadContentStore(): CustomContentStore {
         modules: resolvedModules,
         lessons: synced.lessons,
         videos: synced.videos.map((v) => upgradeLegacyVideoUrls(v, defaultVideosById)),
-        exercises: mergeExercisesWithDefaults(parsed.exercises, defaults.exercises),
-        mcqQuestions: mergeQuestionsWithBackup(
-          parsed.mcqQuestions,
-          defaults.mcqQuestions,
-          questionBackup.mcq,
-          questionBackup.deletedMcqIds,
-          (items) => normalizeMcqQuestions(items, resolvedModules)
-        ),
-        writtenQuestions: mergeQuestionsWithBackup(
-          parsed.writtenQuestions,
-          defaults.writtenQuestions,
-          questionBackup.written,
-          questionBackup.deletedWrittenIds,
-          (items) => normalizeWrittenQuestions(items, resolvedModules)
-        ),
-        practicalTasks: mergePracticalTasksWithDefaults(parsed.practicalTasks, defaults.practicalTasks),
+        exercises: lazyBanks ? [] : mergeExercisesWithDefaults(parsed.exercises, defaults.exercises),
+        mcqQuestions: lazyBanks
+          ? []
+          : mergeQuestionsWithBackup(
+              parsed.mcqQuestions,
+              defaults.mcqQuestions,
+              questionBackup.mcq,
+              questionBackup.deletedMcqIds,
+              (items) => normalizeMcqQuestions(items, resolvedModules)
+            ),
+        writtenQuestions: lazyBanks
+          ? []
+          : mergeQuestionsWithBackup(
+              parsed.writtenQuestions,
+              defaults.writtenQuestions,
+              questionBackup.written,
+              questionBackup.deletedWrittenIds,
+              (items) => normalizeWrittenQuestions(items, resolvedModules)
+            ),
+        practicalTasks: lazyBanks
+          ? []
+          : mergePracticalTasksWithDefaults(parsed.practicalTasks, defaults.practicalTasks),
         libraryMedia: Array.isArray(parsed.libraryMedia) ? parsed.libraryMedia : [],
       };
     }
@@ -1307,25 +1320,34 @@ export function loadContentStore(): CustomContentStore {
       modules: resolvedModules,
       lessons: synced.lessons,
       videos: synced.videos.map((v) => upgradeLegacyVideoUrls(v, defaultVideosById)),
-      exercises: mergeExercisesWithDefaults(parsed.exercises, defaults.exercises),
-      mcqQuestions: mergeQuestionsWithBackup(
-        parsed.mcqQuestions,
-        defaults.mcqQuestions,
-        questionBackup.mcq,
-        questionBackup.deletedMcqIds,
-        (items) => normalizeMcqQuestions(items, resolvedModules)
-      ),
-      writtenQuestions: mergeQuestionsWithBackup(
-        parsed.writtenQuestions,
-        defaults.writtenQuestions,
-        questionBackup.written,
-        questionBackup.deletedWrittenIds,
-        (items) => normalizeWrittenQuestions(items, resolvedModules)
-      ),
-      practicalTasks: mergePracticalTasksWithDefaults(parsed.practicalTasks, defaults.practicalTasks),
+      exercises: lazyBanks ? [] : mergeExercisesWithDefaults(parsed.exercises, defaults.exercises),
+      mcqQuestions: lazyBanks
+        ? []
+        : mergeQuestionsWithBackup(
+            parsed.mcqQuestions,
+            defaults.mcqQuestions,
+            questionBackup.mcq,
+            questionBackup.deletedMcqIds,
+            (items) => normalizeMcqQuestions(items, resolvedModules)
+          ),
+      writtenQuestions: lazyBanks
+        ? []
+        : mergeQuestionsWithBackup(
+            parsed.writtenQuestions,
+            defaults.writtenQuestions,
+            questionBackup.written,
+            questionBackup.deletedWrittenIds,
+            (items) => normalizeWrittenQuestions(items, resolvedModules)
+          ),
+      practicalTasks: lazyBanks
+        ? []
+        : mergePracticalTasksWithDefaults(parsed.practicalTasks, defaults.practicalTasks),
       libraryMedia: Array.isArray(parsed.libraryMedia) ? parsed.libraryMedia : [],
     };
   } catch {
+    if (lazyBanks) {
+      return defaults;
+    }
     return {
       ...defaults,
       mcqQuestions: mergeQuestionsWithBackup(

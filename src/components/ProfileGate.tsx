@@ -13,7 +13,7 @@ import {
 import { DiceBearAvatar, ProfileAvatar, PWAInstallButton, ResilientImage } from './CommonUI';
 import { GoogleDriveExportCard } from './GoogleDriveExportCard';
 
-export const ProfileGate: React.FC = () => {
+export const ProfileGate: React.FC<{ onClose?: () => void }> = ({ onClose }) => {
   const {
     profiles,
     loginProfile,
@@ -166,6 +166,16 @@ export const ProfileGate: React.FC = () => {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-sky-800 whitespace-nowrap shrink-0 dark:bg-sky-600 dark:hover:bg-sky-500"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>بازگشت به داشبورد</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void downloadStandaloneIndexHtml('index.html')}

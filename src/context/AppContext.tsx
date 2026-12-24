@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildContentUpdatePackage,
   buildFullFamilyBackup,
@@ -85,6 +85,9 @@ interface AppContextValue {
   openLibraryMediaFromSearch: (mediaId: string, query: string) => void;
   loginProfile: (profileId: string, pin?: string) => Promise<{ ok: boolean; error?: string }>;
   logoutProfile: () => void;
+  profileSwitcherOpen: boolean;
+  openProfileSwitcher: () => void;
+  closeProfileSwitcher: () => void;
   createProfile: (input: {
     name: string;
     avatarId: string;
@@ -181,33 +184,42 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [profiles, setProfiles] = useState<UserProfile[]>(() => loadProfiles());
-  const [content, setContent] = useState<CustomContentStore>(() => loadContentStore());
-  const [feedbackItems, setFeedbackItems] = useState<StudentFeedbackItem[]>(() => loadFeedbackItems());
-  const [activeProfileId, setActiveProfileId] = useState<string | null>(() => {
+  const initialSession = useMemo(() => {
     try {
-      const saved = loadActiveProfileId();
       const all = loadProfiles();
-      if (saved && all.some((p) => p.id === saved)) {
-        const target = all.find((p) => p.id === saved);
-        // If the saved profile has a PIN, require fresh unlock on page reload for family privacy
-        if (target && !target.pinHash) return saved;
+      const saved = loadActiveProfileId();
+      const savedUnlocked = saved ? all.find((p) => p.id === saved && !p.pinHash) : null;
+      const defaultUnlocked = savedUnlocked || all.find((p) => !p.pinHash) || null;
+      if (defaultUnlocked) {
+        return {
+          profiles: all,
+          activeProfileId: defaultUnlocked.id,
+          learningRecord: loadLearningRecord(defaultUnlocked.id),
+        };
       }
+      return {
+        profiles: all,
+        activeProfileId: null,
+        learningRecord: null,
+      };
     } catch {
-      // fall back cleanly to profile gate
+      return {
+        profiles: loadProfiles(),
+        activeProfileId: null,
+        learningRecord: null,
+      };
     }
-    return null;
-  });
-  const [learningRecord, setLearningRecord] = useState<UserLearningRecord | null>(() => {
-    try {
-      const saved = loadActiveProfileId();
-      const all = loadProfiles();
-      const target = saved ? all.find((p) => p.id === saved && !p.pinHash) : null;
-      return target ? loadLearningRecord(target.id) : null;
-    } catch {
-      return null;
-    }
-  });
+  }, []);
+
+  const [profiles, setProfiles] = useState<UserProfile[]>(initialSession.profiles);
+  const fullContentLoadedRef = useRef<boolean>(false);
+  const [content, setContent] = useState<CustomContentStore>(() => loadContentStore({ lazyBanks: true }));
+  const [feedbackItems, setFeedbackItems] = useState<StudentFeedbackItem[]>(() => loadFeedbackItems());
+  const [activeProfileId, setActiveProfileId] = useState<string | null>(initialSession.activeProfileId);
+  const [learningRecord, setLearningRecord] = useState<UserLearningRecord | null>(
+    initialSession.learningRecord
+  );
+  const [profileSwitcherOpen, setProfileSwitcherOpen] = useState<boolean>(false);
 
   const [activeSection, setActiveSectionState] = useState<NavSection>('dashboard');
   const [selectedModuleId, setSelectedModuleId] = useState<SkillModuleId | null>('computer-essentials');
@@ -257,11 +269,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Keep React content state synced whenever LocalStorage is updated by auto cloud sync
   useEffect(() => {
     const onContentUpdated = () => {
-      setContent(loadContentStore());
+      setContent(loadContentStore({ lazyBanks: !fullContentLoadedRef.current }));
     };
     window.addEventListener('icdl-content-updated', onContentUpdated);
     return () => window.removeEventListener('icdl-content-updated', onContentUpdated);
   }, []);
+
+  const ensureFullContentLoaded = useCallback((): CustomContentStore => {
+    if (fullContentLoadedRef.current) {
+      return content;
+    }
+    const fullStore = loadContentStore({ lazyBanks: false });
+    fullContentLoadedRef.current = true;
+    setContent(fullStore);
+    return fullStore;
+  }, [content]);
+
+  // Safety net: hydrate heavy banks if user lands on a non-dashboard tab by any path
+  useEffect(() => {
+    if (activeSection !== 'dashboard' && !fullContentLoadedRef.current) {
+      const fullStore = loadContentStore({ lazyBanks: false });
+      fullContentLoadedRef.current = true;
+      setContent(fullStore);
+    }
+  }, [activeSection]);
 
   const notify = useCallback(
     (message: string, tone: 'info' | 'success' | 'warn' = 'info') => {
@@ -288,7 +319,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const commitContent = useCallback((updater: (prev: CustomContentStore) => CustomContentStore) => {
     setContent((prev) => {
-      const rawNext = updater(prev);
+      const base = fullContentLoadedRef.current ? prev : loadContentStore({ lazyBanks: false });
+      fullContentLoadedRef.current = true;
+      const rawNext = updater(base);
       const synced = syncLessonsWithVideos(rawNext.lessons, rawNext.videos);
       const next: CustomContentStore = {
         ...rawNext,
@@ -330,20 +363,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveSectionState('dashboard');
   }, []);
 
-  const setActiveSection = useCallback((section: NavSection) => {
-    setActiveSectionState(section);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const setActiveSection = useCallback(
+    (section: NavSection) => {
+      if (section !== 'dashboard') {
+        ensureFullContentLoaded();
+      }
+      setActiveSectionState(section);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [ensureFullContentLoaded]
+  );
 
-  const openModule = useCallback((moduleId: SkillModuleId) => {
-    setSelectedModuleId(moduleId);
-    setSelectedLessonId(null);
-    setActiveSectionState('lessons');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const openModule = useCallback(
+    (moduleId: SkillModuleId) => {
+      ensureFullContentLoaded();
+      setSelectedModuleId(moduleId);
+      setSelectedLessonId(null);
+      setActiveSectionState('lessons');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [ensureFullContentLoaded]
+  );
 
   const openLesson = useCallback(
     (lessonId: string) => {
+      ensureFullContentLoaded();
       const found = content.lessons.find((l) => l.id === lessonId);
       if (found) {
         setSelectedModuleId(found.moduleId);
@@ -353,11 +397,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     },
-    [content.lessons, commitLearningRecord]
+    [content.lessons, commitLearningRecord, ensureFullContentLoaded]
   );
 
   const openLessonFromSearch = useCallback(
     (lessonId: string, query: string) => {
+      ensureFullContentLoaded();
       const found = content.lessons.find((l) => l.id === lessonId);
       if (found) {
         setSelectedModuleId(found.moduleId);
@@ -368,22 +413,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     },
-    [content.lessons, commitLearningRecord]
+    [content.lessons, commitLearningRecord, ensureFullContentLoaded]
   );
 
-  const openShortcutFromSearch = useCallback((shortcutId: string, query: string) => {
-    setSelectedShortcutId(shortcutId);
-    setSearchHighlightQuery(query.trim());
-    setActiveSectionState('shortcuts');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const openShortcutFromSearch = useCallback(
+    (shortcutId: string, query: string) => {
+      ensureFullContentLoaded();
+      setSelectedShortcutId(shortcutId);
+      setSearchHighlightQuery(query.trim());
+      setActiveSectionState('shortcuts');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [ensureFullContentLoaded]
+  );
 
-  const openLibraryMediaFromSearch = useCallback((mediaId: string, query: string) => {
-    setSelectedLibraryRequest({ tab: 'offline_media', mediaId, query: query.trim(), tick: Date.now() });
-    setSearchHighlightQuery(query.trim());
-    setActiveSectionState('videos');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const openLibraryMediaFromSearch = useCallback(
+    (mediaId: string, query: string) => {
+      ensureFullContentLoaded();
+      setSelectedLibraryRequest({ tab: 'offline_media', mediaId, query: query.trim(), tick: Date.now() });
+      setSearchHighlightQuery(query.trim());
+      setActiveSectionState('videos');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [ensureFullContentLoaded]
+  );
 
   const loginProfile = useCallback(
     async (profileId: string, pin = ''): Promise<{ ok: boolean; error?: string }> => {
@@ -408,6 +461,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveProfileId(target.id);
         saveActiveProfileId(target.id);
         setLearningRecord(safeRecord);
+        setProfileSwitcherOpen(false);
         setActiveSectionState('dashboard');
         return { ok: true };
       } catch (err) {
@@ -418,13 +472,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [profiles]
   );
 
+  const openProfileSwitcher = useCallback(() => {
+    setProfileSwitcherOpen(true);
+  }, []);
+
+  const closeProfileSwitcher = useCallback(() => {
+    setProfileSwitcherOpen(false);
+  }, []);
+
   const logoutProfile = useCallback(() => {
     lockCloudMasterKey();
-    setActiveProfileId(null);
-    setLearningRecord(null);
     setAdminSessionUnlocked(false);
-    saveActiveProfileId(null);
     setActiveSectionState('dashboard');
+    setProfileSwitcherOpen(true);
   }, []);
 
   const createProfile = useCallback(
@@ -1269,13 +1329,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? pkgVer
             : pkgVer || bumpVersionString(currentVer);
 
+        const currentContent = ensureFullContentLoaded();
         const rawLessons =
           parsed.content.lessons && parsed.content.lessons.length > 0
             ? parsed.content.lessons
-            : content.lessons;
+            : currentContent.lessons;
         const hasIncomingVideos = Boolean(parsed.content.videos && parsed.content.videos.length > 0);
         const rawVideos = upgradeVideoArray(
-          hasIncomingVideos ? parsed.content.videos! : content.videos
+          hasIncomingVideos ? parsed.content.videos! : currentContent.videos
         );
         const lessonsForSync = hasIncomingVideos
           ? rawLessons.map(({ videos: _stale, ...rest }) => rest)
@@ -1287,43 +1348,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const mergedContent: CustomContentStore = {
           seedVersion: nextVersion,
           config: {
-            ...content.config,
+            ...currentContent.config,
             ...(parsed.content.config || {}),
-            adminPasscodeHash: content.config.adminPasscodeHash,
+            adminPasscodeHash: currentContent.config.adminPasscodeHash,
           },
           modules:
             parsed.content.modules && parsed.content.modules.length === 7
               ? parsed.content.modules
-              : content.modules,
+              : currentContent.modules,
           lessons: syncedMedia.lessons,
           videos: upgradeVideoArray(syncedMedia.videos),
           exercises:
             parsed.content.exercises && parsed.content.exercises.length > 0
               ? parsed.content.exercises
-              : content.exercises,
+              : currentContent.exercises,
           mcqQuestions: normalizeMcqQuestions(
             parsed.content.mcqQuestions && parsed.content.mcqQuestions.length > 0
               ? parsed.content.mcqQuestions
-              : content.mcqQuestions,
+              : currentContent.mcqQuestions,
             parsed.content.modules && parsed.content.modules.length === 7
               ? parsed.content.modules
-              : content.modules
+              : currentContent.modules
           ),
           writtenQuestions: normalizeWrittenQuestions(
             parsed.content.writtenQuestions && parsed.content.writtenQuestions.length > 0
               ? parsed.content.writtenQuestions
-              : content.writtenQuestions,
+              : currentContent.writtenQuestions,
             parsed.content.modules && parsed.content.modules.length === 7
               ? parsed.content.modules
-              : content.modules
+              : currentContent.modules
           ),
           practicalTasks:
             parsed.content.practicalTasks && parsed.content.practicalTasks.length > 0
               ? parsed.content.practicalTasks
-              : content.practicalTasks,
+              : currentContent.practicalTasks,
           libraryMedia: Array.isArray(parsed.content.libraryMedia)
             ? parsed.content.libraryMedia
-            : content.libraryMedia || [],
+            : currentContent.libraryMedia || [],
         };
 
         let restoredMediaCount = 0;
@@ -1340,6 +1401,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           deletedMcqIds: [],
           deletedWrittenIds: [],
         });
+        fullContentLoadedRef.current = true;
         setContent(mergedContent);
         saveContentStore(mergedContent);
         recordPublishedVersionMetadata(
@@ -1369,7 +1431,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
       }
     },
-    [content, notify]
+    [ensureFullContentLoaded, notify]
   );
 
   const importBackupJson = useCallback(
@@ -1386,14 +1448,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             pkgVer && compareSemver(pkgVer, currentVer) > 0
               ? pkgVer
               : pkgVer || bumpVersionString(currentVer);
+          const currentContent = ensureFullContentLoaded();
           const rawLessons =
             parsed.content.lessons && parsed.content.lessons.length > 0
               ? parsed.content.lessons
-              : content.lessons;
+              : currentContent.lessons;
           const rawVideos = upgradeVideoArray(
             parsed.content.videos && parsed.content.videos.length > 0
               ? parsed.content.videos
-              : content.videos
+              : currentContent.videos
           );
           const syncedMedia = syncLessonsWithVideos(rawLessons, rawVideos, {
             absorbEmbeddedLessonVideos: true,
@@ -1401,43 +1464,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const mergedContent: CustomContentStore = {
             seedVersion: nextVersion,
             config: {
-              ...content.config,
+              ...currentContent.config,
               ...(parsed.content.config || {}),
-              adminPasscodeHash: content.config.adminPasscodeHash,
+              adminPasscodeHash: currentContent.config.adminPasscodeHash,
             },
             modules:
               parsed.content.modules && parsed.content.modules.length === 7
                 ? parsed.content.modules
-                : content.modules,
+                : currentContent.modules,
             lessons: syncedMedia.lessons,
             videos: upgradeVideoArray(syncedMedia.videos),
             exercises:
               parsed.content.exercises && parsed.content.exercises.length > 0
                 ? parsed.content.exercises
-                : content.exercises,
+                : currentContent.exercises,
             mcqQuestions: normalizeMcqQuestions(
               parsed.content.mcqQuestions && parsed.content.mcqQuestions.length > 0
                 ? parsed.content.mcqQuestions
-                : content.mcqQuestions,
+                : currentContent.mcqQuestions,
               parsed.content.modules && parsed.content.modules.length === 7
                 ? parsed.content.modules
-                : content.modules
+                : currentContent.modules
             ),
             writtenQuestions: normalizeWrittenQuestions(
               parsed.content.writtenQuestions && parsed.content.writtenQuestions.length > 0
                 ? parsed.content.writtenQuestions
-                : content.writtenQuestions,
+                : currentContent.writtenQuestions,
               parsed.content.modules && parsed.content.modules.length === 7
                 ? parsed.content.modules
-                : content.modules
+                : currentContent.modules
             ),
             practicalTasks:
               parsed.content.practicalTasks && parsed.content.practicalTasks.length > 0
                 ? parsed.content.practicalTasks
-                : content.practicalTasks,
+                : currentContent.practicalTasks,
             libraryMedia: Array.isArray(parsed.content.libraryMedia)
               ? parsed.content.libraryMedia
-              : content.libraryMedia || [],
+              : currentContent.libraryMedia || [],
           };
           if (Array.isArray(parsed.vaultFiles) && parsed.vaultFiles.length > 0) {
             void restoreVaultFilesFromSeed(parsed.vaultFiles);
@@ -1450,6 +1513,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             deletedMcqIds: [],
             deletedWrittenIds: [],
           });
+          fullContentLoadedRef.current = true;
           setContent(mergedContent);
           saveContentStore(mergedContent);
           recordPublishedVersionMetadata(nextVersion, mergedContent, parsed.releaseNotes);
@@ -1517,6 +1581,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               lessons: synced.lessons,
               videos: upgradeVideoArray(synced.videos),
             };
+            fullContentLoadedRef.current = true;
             setContent(normalizedContent);
             saveContentStore(normalizedContent);
           }
@@ -1531,7 +1596,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { ok: false, message: 'خطا در خواندن فایل JSON. لطفاً فایل پشتیبان معتبر انتخاب کنید.' };
       }
     },
-    [adminSessionUnlocked, profiles, activeProfile, content, notify]
+    [adminSessionUnlocked, profiles, activeProfile, ensureFullContentLoaded, notify]
   );
 
   const value: AppContextValue = {
@@ -1554,6 +1619,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     openLibraryMediaFromSearch,
     loginProfile,
     logoutProfile,
+    profileSwitcherOpen,
+    openProfileSwitcher,
+    closeProfileSwitcher,
     createProfile,
     updateActiveProfileInfo,
     adminEditProfile,

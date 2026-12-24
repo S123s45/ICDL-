@@ -190,6 +190,9 @@ const AppShell: React.FC = () => {
     unlockAdminSession,
     setActiveSection,
     logoutProfile,
+    profileSwitcherOpen,
+    openProfileSwitcher,
+    closeProfileSwitcher,
     updateSettings,
     applyContentUpdatePackage,
     toast,
@@ -389,6 +392,17 @@ const AppShell: React.FC = () => {
     );
   }
 
+  if (profileSwitcherOpen) {
+    return (
+      <>
+        {updateBanner}
+        <ProfileGate onClose={closeProfileSwitcher} />
+        {ownerAuthModal}
+        <OfflineBanner />
+      </>
+    );
+  }
+
   const visibleNavItems = NAV_ITEMS;
   const isDark = learningRecord?.settings?.theme === 'dark';
 
@@ -519,12 +533,15 @@ const AppShell: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={logoutProfile}
+              onClick={() => {
+                setDrawerOpen(false);
+                openProfileSwitcher();
+              }}
               title="تغییر پروفایل"
               className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span>خروج</span>
+              <span>تغییر پروفایل</span>
             </button>
           </div>
           <div className="px-1">
