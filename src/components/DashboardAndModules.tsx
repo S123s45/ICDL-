@@ -38,20 +38,26 @@ export const DashboardView: React.FC = () => {
 
   if (!activeProfile || !learningRecord) return null;
 
-  const totalLessons = content.lessons.length;
-  const completedLessons = learningRecord.completedLessonIds.filter((id) =>
-    content.lessons.some((l) => l.id === id)
+  const lessons = Array.isArray(content?.lessons) ? content.lessons : [];
+  const modules = Array.isArray(content?.modules) ? content.modules : [];
+  const completedIds = Array.isArray(learningRecord.completedLessonIds)
+    ? learningRecord.completedLessonIds
+    : [];
+
+  const totalLessons = lessons.length;
+  const completedLessons = completedIds.filter((id) =>
+    lessons.some((l) => l.id === id)
   ).length;
   const overallProgress = totalLessons > 0 ? Math.round((completedLessons / totalLessons) * 100) : 0;
 
   const lastLesson =
-    content.lessons.find((l) => l.id === learningRecord.lastVisitedLessonId) ||
-    content.lessons.find((l) => !learningRecord.completedLessonIds.includes(l.id)) ||
-    content.lessons[0];
+    lessons.find((l) => l.id === learningRecord.lastVisitedLessonId) ||
+    lessons.find((l) => !completedIds.includes(l.id)) ||
+    lessons[0];
 
-  const moduleProgressList = content.modules.map((mod) => {
-    const modLessons = content.lessons.filter((l) => l.moduleId === mod.id);
-    const doneCount = modLessons.filter((l) => learningRecord.completedLessonIds.includes(l.id)).length;
+  const moduleProgressList = modules.map((mod) => {
+    const modLessons = lessons.filter((l) => l.moduleId === mod.id);
+    const doneCount = modLessons.filter((l) => completedIds.includes(l.id)).length;
     const pct = modLessons.length > 0 ? Math.round((doneCount / modLessons.length) * 100) : 0;
     return { mod, pct };
   });

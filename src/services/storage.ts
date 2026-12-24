@@ -821,6 +821,7 @@ function createSampleDemoRecord(profileId: string): UserLearningRecord {
     },
     completedExerciseIds: ['ex-m1-folders'],
     watchedVideoIds: ['vid-m1-1', 'vid-m3-1'],
+    offlineCachedMediaIds: [],
     bookmarkedLessonIds: [],
     lessonNotes: {},
     mcqAttempts: [
@@ -860,7 +861,7 @@ function createSampleDemoRecord(profileId: string): UserLearningRecord {
 }
 
 function isLegacyRemovedAdminProfile(p: Partial<UserProfile> | null | undefined): boolean {
-  if (!p) return true;
+  if (!p || typeof p !== 'object') return true;
   if (p.id === 'profile_family_admin') return true;
   if (p.role === 'admin') return true;
   const n = typeof p.name === 'string' ? p.name : '';
@@ -878,12 +879,24 @@ export function loadProfiles(): UserProfile[] {
       if (Array.isArray(parsed) && parsed.length > 0) {
         const hadLegacyAdmin = parsed.some((p) => isLegacyRemovedAdminProfile(p));
         const cleaned = parsed
-          .filter((p) => !isLegacyRemovedAdminProfile(p))
+          .filter((p) => !isLegacyRemovedAdminProfile(p) && typeof p.id === 'string' && p.id.trim().length > 0)
           .map((p) => {
-            if (p.id === 'profile_demo_learner' && (p.name.includes('سارا') || p.name === 'دانشجو')) {
-              return { ...p, name: 'مهارت‌جو' };
-            }
-            return { ...p, role: 'learner' as const };
+            const safeName = typeof p.name === 'string' && p.name.trim() ? p.name.trim() : 'مهارت‌جو';
+            const normalizedName =
+              p.id === 'profile_demo_learner' && (safeName.includes('سارا') || safeName === 'دانشجو')
+                ? 'مهارت‌جو'
+                : safeName;
+            return {
+              ...p,
+              name: normalizedName,
+              avatarId: typeof p.avatarId === 'string' && p.avatarId.trim() ? p.avatarId : 'human-2',
+              pinHash: typeof p.pinHash === 'string' && p.pinHash.trim() ? p.pinHash : null,
+              createdAt:
+                typeof p.createdAt === 'string' && p.createdAt.trim()
+                  ? p.createdAt
+                  : new Date().toISOString(),
+              role: 'learner' as const,
+            };
           });
 
         if (hadLegacyAdmin) {
@@ -969,28 +982,69 @@ export function saveActiveProfileId(profileId: string | null): void {
 }
 
 export function loadLearningRecord(profileId: string): UserLearningRecord {
+  const safeProfileId = typeof profileId === 'string' && profileId.trim() ? profileId.trim() : 'profile_demo_learner';
+  const fallback = createEmptyLearningRecord(safeProfileId);
   try {
-    const raw = localStorage.getItem(`${KEYS.USER_PREFIX}${profileId}`);
+    const raw = localStorage.getItem(`${KEYS.USER_PREFIX}${safeProfileId}`);
     if (raw) {
-      const parsed = JSON.parse(raw) as UserLearningRecord;
-      return {
-        ...createEmptyLearningRecord(profileId),
-        ...parsed,
-        bookmarkedLessonIds: Array.isArray(parsed.bookmarkedLessonIds) ? parsed.bookmarkedLessonIds : [],
-        lessonNotes:
-          parsed.lessonNotes && typeof parsed.lessonNotes === 'object' ? parsed.lessonNotes : {},
-        settings: {
-          ...DEFAULT_USER_SETTINGS,
-          ...(parsed.settings || {}),
-        },
-      };
+      const parsed = JSON.parse(raw) as Partial<UserLearningRecord> | null;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const rawSettings =
+          parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings)
+            ? parsed.settings
+            : {};
+        return {
+          ...fallback,
+          ...parsed,
+          profileId: safeProfileId,
+          completedLessonIds: Array.isArray(parsed.completedLessonIds)
+            ? parsed.completedLessonIds.filter((id): id is string => typeof id === 'string')
+            : [],
+          lessonQuizScores:
+            parsed.lessonQuizScores && typeof parsed.lessonQuizScores === 'object' && !Array.isArray(parsed.lessonQuizScores)
+              ? parsed.lessonQuizScores
+              : {},
+          lastVisitedLessonId:
+            typeof parsed.lastVisitedLessonId === 'string' ? parsed.lastVisitedLessonId : undefined,
+          completedExerciseSteps:
+            parsed.completedExerciseSteps &&
+            typeof parsed.completedExerciseSteps === 'object' &&
+            !Array.isArray(parsed.completedExerciseSteps)
+              ? parsed.completedExerciseSteps
+              : {},
+          completedExerciseIds: Array.isArray(parsed.completedExerciseIds)
+            ? parsed.completedExerciseIds.filter((id): id is string => typeof id === 'string')
+            : [],
+          watchedVideoIds: Array.isArray(parsed.watchedVideoIds)
+            ? parsed.watchedVideoIds.filter((id): id is string => typeof id === 'string')
+            : [],
+          offlineCachedMediaIds: Array.isArray(parsed.offlineCachedMediaIds)
+            ? parsed.offlineCachedMediaIds.filter((id): id is string => typeof id === 'string')
+            : [],
+          bookmarkedLessonIds: Array.isArray(parsed.bookmarkedLessonIds)
+            ? parsed.bookmarkedLessonIds.filter((id): id is string => typeof id === 'string')
+            : [],
+          lessonNotes:
+            parsed.lessonNotes && typeof parsed.lessonNotes === 'object' && !Array.isArray(parsed.lessonNotes)
+              ? parsed.lessonNotes
+              : {},
+          mcqAttempts: Array.isArray(parsed.mcqAttempts) ? parsed.mcqAttempts : [],
+          writtenSubmissions: Array.isArray(parsed.writtenSubmissions) ? parsed.writtenSubmissions : [],
+          practicalSubmissions: Array.isArray(parsed.practicalSubmissions) ? parsed.practicalSubmissions : [],
+          finalExamAttempts: Array.isArray(parsed.finalExamAttempts) ? parsed.finalExamAttempts : [],
+          certificateApproved: Boolean(parsed.certificateApproved),
+          settings: {
+            ...DEFAULT_USER_SETTINGS,
+            ...rawSettings,
+          },
+        };
+      }
     }
   } catch {
-    // ignore
+    // ignore corrupted learning record and fall back to fresh empty record
   }
-  const fresh = createEmptyLearningRecord(profileId);
-  saveLearningRecord(fresh);
-  return fresh;
+  saveLearningRecord(fallback);
+  return fallback;
 }
 
 export function saveLearningRecord(record: UserLearningRecord): void {

@@ -40,20 +40,31 @@ export const ProfileGate: React.FC = () => {
 
   const handleSelectProfile = async (profile: UserProfile) => {
     setPinError('');
-    if (!profile.pinHash) {
-      await loginProfile(profile.id);
-    } else {
-      setSelectedProfile(profile);
-      setPinInput('');
+    try {
+      if (!profile.pinHash) {
+        const res = await loginProfile(profile.id);
+        if (!res.ok) {
+          setPinError(res.error || 'خطایی هنگام ورود به پروفایل رخ داد.');
+        }
+      } else {
+        setSelectedProfile(profile);
+        setPinInput('');
+      }
+    } catch {
+      setPinError('خطایی هنگام ورود به پروفایل رخ داد. لطفاً دوباره تلاش کنید.');
     }
   };
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedProfile) return;
-    const res = await loginProfile(selectedProfile.id, pinInput);
-    if (!res.ok) {
-      setPinError(res.error || 'رمز نادرست است.');
+    try {
+      const res = await loginProfile(selectedProfile.id, pinInput);
+      if (!res.ok) {
+        setPinError(res.error || 'رمز نادرست است.');
+      }
+    } catch {
+      setPinError('خطایی هنگام بررسی رمز رخ داد. لطفاً دوباره تلاش کنید.');
     }
   };
 
@@ -81,14 +92,21 @@ export const ProfileGate: React.FC = () => {
       setFormError('رمز پین اختیاری باید ۴ تا ۶ رقم عددی باشد.');
       return;
     }
-    const created = await createProfile({
-      name: newName,
-      avatarId: newAvatar,
-      avatarDataUrl: newAvatarDataUrl,
-      role: 'learner',
-      pin: newPin,
-    });
-    await loginProfile(created.id, newPin);
+    try {
+      const created = await createProfile({
+        name: newName,
+        avatarId: newAvatar,
+        avatarDataUrl: newAvatarDataUrl,
+        role: 'learner',
+        pin: newPin,
+      });
+      const res = await loginProfile(created.id, newPin);
+      if (!res.ok) {
+        setFormError(res.error || 'خطایی هنگام ورود به پروفایل جدید رخ داد.');
+      }
+    } catch {
+      setFormError('خطایی هنگام ساخت یا ورود به پروفایل رخ داد. لطفاً دوباره تلاش کنید.');
+    }
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {

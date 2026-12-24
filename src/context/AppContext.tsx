@@ -185,20 +185,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [content, setContent] = useState<CustomContentStore>(() => loadContentStore());
   const [feedbackItems, setFeedbackItems] = useState<StudentFeedbackItem[]>(() => loadFeedbackItems());
   const [activeProfileId, setActiveProfileId] = useState<string | null>(() => {
-    const saved = loadActiveProfileId();
-    const all = loadProfiles();
-    if (saved && all.some((p) => p.id === saved)) {
-      const target = all.find((p) => p.id === saved);
-      // If the saved profile has a PIN, require fresh unlock on page reload for family privacy
-      if (target && !target.pinHash) return saved;
+    try {
+      const saved = loadActiveProfileId();
+      const all = loadProfiles();
+      if (saved && all.some((p) => p.id === saved)) {
+        const target = all.find((p) => p.id === saved);
+        // If the saved profile has a PIN, require fresh unlock on page reload for family privacy
+        if (target && !target.pinHash) return saved;
+      }
+    } catch {
+      // fall back cleanly to profile gate
     }
     return null;
   });
   const [learningRecord, setLearningRecord] = useState<UserLearningRecord | null>(() => {
-    const saved = loadActiveProfileId();
-    const all = loadProfiles();
-    const target = saved ? all.find((p) => p.id === saved && !p.pinHash) : null;
-    return target ? loadLearningRecord(target.id) : null;
+    try {
+      const saved = loadActiveProfileId();
+      const all = loadProfiles();
+      const target = saved ? all.find((p) => p.id === saved && !p.pinHash) : null;
+      return target ? loadLearningRecord(target.id) : null;
+    } catch {
+      return null;
+    }
   });
 
   const [activeSection, setActiveSectionState] = useState<NavSection>('dashboard');
@@ -258,9 +266,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const notify = useCallback(
     (message: string, tone: 'info' | 'success' | 'warn' = 'info') => {
       setToast({ id: Date.now(), message, tone });
-      playFeedbackChime(Boolean(learningRecord?.settings.soundEnabled), tone);
+      playFeedbackChime(Boolean(learningRecord?.settings?.soundEnabled), tone);
     },
-    [learningRecord?.settings.soundEnabled]
+    [learningRecord?.settings?.soundEnabled]
   );
 
   useEffect(() => {
@@ -379,19 +387,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const loginProfile = useCallback(
     async (profileId: string, pin = ''): Promise<{ ok: boolean; error?: string }> => {
-      const target = profiles.find((p) => p.id === profileId);
-      if (!target) return { ok: false, error: 'پروفایل مورد نظر یافت نشد.' };
-      if (target.pinHash) {
-        const enteredHash = await hashPin(pin);
-        if (enteredHash !== target.pinHash) {
-          return { ok: false, error: 'رمز پین واردشده نادرست است.' };
+      try {
+        const latestProfiles = profiles.length > 0 ? profiles : loadProfiles();
+        let target = latestProfiles.find((p) => p.id === profileId);
+        if (!target) {
+          const reloaded = loadProfiles();
+          setProfiles(reloaded);
+          target = reloaded.find((p) => p.id === profileId) || reloaded[0];
         }
+        if (!target) {
+          return { ok: false, error: 'پروفایل مورد نظر یافت نشد.' };
+        }
+        if (target.pinHash) {
+          const enteredHash = await hashPin(pin);
+          if (enteredHash !== target.pinHash) {
+            return { ok: false, error: 'رمز پین واردشده نادرست است.' };
+          }
+        }
+        const safeRecord = loadLearningRecord(target.id);
+        setActiveProfileId(target.id);
+        saveActiveProfileId(target.id);
+        setLearningRecord(safeRecord);
+        setActiveSectionState('dashboard');
+        return { ok: true };
+      } catch (err) {
+        console.error('Login error:', err);
+        return { ok: false, error: 'خطایی هنگام ورود به پروفایل رخ داد. لطفاً دوباره تلاش کنید.' };
       }
-      setActiveProfileId(target.id);
-      saveActiveProfileId(target.id);
-      setLearningRecord(loadLearningRecord(target.id));
-      setActiveSectionState('dashboard');
-      return { ok: true };
     },
     [profiles]
   );

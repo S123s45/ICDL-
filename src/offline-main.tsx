@@ -6,7 +6,19 @@ import {
 } from './services/remoteHtmlUpdate';
 
 const mountOfflineApp = () => {
-  createRoot(document.getElementById('root')!).render(<App />);
+  const rootEl = document.getElementById('root');
+  if (!rootEl) return;
+  try {
+    createRoot(rootEl).render(<App />);
+  } catch (err) {
+    console.error('Failed to mount offline app:', err);
+    rootEl.innerHTML =
+      '<div dir="rtl" style="font-family:Vazirmatn,Tahoma,sans-serif;max-width:460px;margin:64px auto;padding:24px;border:1px solid #fecdd3;border-radius:16px;background:#fff;text-align:center;color:#0f172a">' +
+      '<h2 style="margin:0 0 8px;font-size:18px">خطا در راه‌اندازی برنامه</h2>' +
+      '<p style="margin:0 0 16px;font-size:13px;line-height:1.8;color:#475569">لطفاً یک بار صفحه را تازه‌سازی کنید. سوابق یادگیری شما محفوظ است.</p>' +
+      '<button onclick="location.reload()" style="padding:10px 18px;border:none;border-radius:10px;background:#0369a1;color:#fff;font-size:13px;cursor:pointer">تازه‌سازی صفحه</button>' +
+      '</div>';
+  }
 };
 
 if (
