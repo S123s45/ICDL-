@@ -5,6 +5,8 @@
 // به عنوان آدرس پیش‌فرض به‌روزرسانی کلی ظاهر و ساختار استفاده می‌کند.
 // مثال: 'https://your-domain.com/index.html'
 // =============================================================================
+import { isIndexedDBAvailable, safeSessionStorage, safeStorage } from '../utils/safeStorage';
+
 export const REMOTE_APP_URL = '';
 
 export const REMOTE_HTML_META_KEY = 'icdl_remote_html_meta_v1';
@@ -98,9 +100,8 @@ export function isRemoteHtmlCurrentlyActive(): boolean {
 }
 
 export function getCachedRemoteHtmlMeta(): RemoteHtmlMeta | null {
-  if (typeof localStorage === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(REMOTE_HTML_META_KEY);
+    const raw = safeStorage.getItem(REMOTE_HTML_META_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<RemoteHtmlMeta>;
     if (
@@ -128,24 +129,28 @@ export function getCachedRemoteHtmlMeta(): RemoteHtmlMeta | null {
 
 function openRemoteShellDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
+    if (!isIndexedDBAvailable()) {
       reject(new Error('IndexedDB unavailable'));
       return;
     }
-    const request = indexedDB.open(REMOTE_SHELL_DB_NAME, REMOTE_SHELL_DB_VERSION);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(REMOTE_SHELL_STORE)) {
-        db.createObjectStore(REMOTE_SHELL_STORE, { keyPath: 'id' });
-      }
-    };
-    request.onblocked = () => reject(new Error('IndexedDB open blocked'));
-    request.onsuccess = () => {
-      const db = request.result;
-      db.onversionchange = () => db.close();
-      resolve(db);
-    };
-    request.onerror = () => reject(request.error);
+    try {
+      const request = window.indexedDB.open(REMOTE_SHELL_DB_NAME, REMOTE_SHELL_DB_VERSION);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(REMOTE_SHELL_STORE)) {
+          db.createObjectStore(REMOTE_SHELL_STORE, { keyPath: 'id' });
+        }
+      };
+      request.onblocked = () => reject(new Error('IndexedDB open blocked'));
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
+      request.onerror = () => reject(request.error);
+    } catch (err) {
+      reject(err instanceof Error ? err : new Error('IndexedDB open failed'));
+    }
   });
 }
 
@@ -197,7 +202,7 @@ export async function saveCachedRemoteHtml(
     });
     savedInIdb = true;
     try {
-      localStorage.removeItem(REMOTE_HTML_LOCAL_FALLBACK_KEY);
+      safeStorage.removeItem(REMOTE_HTML_LOCAL_FALLBACK_KEY);
     } catch {
       // ignore cleanup error
     }
@@ -216,7 +221,7 @@ export async function saveCachedRemoteHtml(
       };
     }
     try {
-      localStorage.setItem(REMOTE_HTML_LOCAL_FALLBACK_KEY, html);
+      safeStorage.setItem(REMOTE_HTML_LOCAL_FALLBACK_KEY, html);
       storageMode = 'localstorage';
     } catch {
       return {
@@ -240,7 +245,7 @@ export async function saveCachedRemoteHtml(
   };
 
   try {
-    localStorage.setItem(REMOTE_HTML_META_KEY, JSON.stringify(finalMeta));
+    safeStorage.setItem(REMOTE_HTML_META_KEY, JSON.stringify(finalMeta));
   } catch {
     // non-fatal if metadata fails
   }
@@ -257,7 +262,7 @@ export async function loadCachedRemoteHtml(): Promise<{
 
   if (meta.storageMode === 'localstorage') {
     try {
-      const html = localStorage.getItem(REMOTE_HTML_LOCAL_FALLBACK_KEY);
+      const html = safeStorage.getItem(REMOTE_HTML_LOCAL_FALLBACK_KEY);
       if (html && html.length > 0) {
         return { meta, html };
       }
@@ -285,7 +290,7 @@ export async function loadCachedRemoteHtml(): Promise<{
   }
 
   try {
-    const html = localStorage.getItem(REMOTE_HTML_LOCAL_FALLBACK_KEY);
+    const html = safeStorage.getItem(REMOTE_HTML_LOCAL_FALLBACK_KEY);
     if (html && html.length > 0) {
       return { meta, html };
     }
@@ -297,9 +302,9 @@ export async function loadCachedRemoteHtml(): Promise<{
 
 export async function clearCachedRemoteHtml(): Promise<void> {
   try {
-    localStorage.removeItem(REMOTE_HTML_META_KEY);
-    localStorage.removeItem(REMOTE_HTML_LOCAL_FALLBACK_KEY);
-    sessionStorage.removeItem(REMOTE_HTML_BOOT_GUARD_KEY);
+    safeStorage.removeItem(REMOTE_HTML_META_KEY);
+    safeStorage.removeItem(REMOTE_HTML_LOCAL_FALLBACK_KEY);
+    safeSessionStorage.removeItem(REMOTE_HTML_BOOT_GUARD_KEY);
   } catch {
     // ignore
   }
@@ -416,7 +421,7 @@ export function applyRemoteHtmlLive(rawHtml: string, meta: RemoteHtmlMeta): bool
   if (!isValidHtmlShell(rawHtml)) return false;
 
   try {
-    sessionStorage.setItem(REMOTE_HTML_BOOT_GUARD_KEY, meta.hash);
+    safeSessionStorage.setItem(REMOTE_HTML_BOOT_GUARD_KEY, meta.hash);
   } catch {
     // ignore sessionStorage limits
   }
@@ -437,7 +442,7 @@ export async function maybeBootCachedRemoteHtmlOnStartup(): Promise<boolean> {
   if (!meta) return false;
 
   try {
-    if (sessionStorage.getItem(REMOTE_HTML_BOOT_GUARD_KEY) === meta.hash) {
+    if (safeSessionStorage.getItem(REMOTE_HTML_BOOT_GUARD_KEY) === meta.hash) {
       return false;
     }
   } catch {

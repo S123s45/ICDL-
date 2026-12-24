@@ -1,3 +1,5 @@
+import { safeStorage } from './safeStorage';
+
 export const APP_VERSION = '1.3.0';
 export const APP_RELEASE_DATE = '۱۴۰۵/۱۰/۰۱';
 
@@ -50,7 +52,7 @@ export function getEffectiveAppVersion(): string {
       effective = embeddedVer;
     }
     try {
-      const publishedVer = localStorage.getItem('icdl_family_v1_published_version');
+      const publishedVer = safeStorage.getItem('icdl_family_v1_published_version');
       if (publishedVer && compareSemver(publishedVer, effective) > 0) {
         effective = publishedVer;
       }

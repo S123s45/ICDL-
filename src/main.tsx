@@ -8,7 +8,7 @@ import {
 } from './services/remoteHtmlUpdate';
 import './index.css';
 
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+if (typeof window !== 'undefined' && window.location.protocol !== 'file:' && 'serviceWorker' in navigator) {
   try {
     const updateSW = registerSW({
       immediate: true,

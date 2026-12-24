@@ -1,4 +1,5 @@
 import { Lesson } from '../types/icdl';
+import { isIndexedDBAvailable } from '../utils/safeStorage';
 
 export interface StoredAttachmentFile {
   id: string;
@@ -28,27 +29,31 @@ function dispatchVaultEvent(eventName: 'icdl-vault-updated' | 'icdl-offline-cach
 
 function openVaultDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
+    if (!isIndexedDBAvailable()) {
       reject(new Error('IndexedDB unavailable'));
       return;
     }
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-      }
-      if (!db.objectStoreNames.contains(CACHE_STORE_NAME)) {
-        db.createObjectStore(CACHE_STORE_NAME, { keyPath: 'id' });
-      }
-    };
-    request.onblocked = () => reject(new Error('IndexedDB open blocked'));
-    request.onsuccess = () => {
-      const db = request.result;
-      db.onversionchange = () => db.close();
-      resolve(db);
-    };
-    request.onerror = () => reject(request.error);
+    try {
+      const request = window.indexedDB.open(DB_NAME, DB_VERSION);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(CACHE_STORE_NAME)) {
+          db.createObjectStore(CACHE_STORE_NAME, { keyPath: 'id' });
+        }
+      };
+      request.onblocked = () => reject(new Error('IndexedDB open blocked'));
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
+      request.onerror = () => reject(request.error);
+    } catch (err) {
+      reject(err instanceof Error ? err : new Error('IndexedDB open failed'));
+    }
   });
 }
 

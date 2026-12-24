@@ -2,6 +2,109 @@
 <html lang="fa" dir="rtl">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      (function () {
+        if (window.__ICDL_EARLY_SHIELD__) return;
+        window.__ICDL_EARLY_SHIELD__ = true;
+
+        function makeRamStorage() {
+          var data = {};
+          return {
+            getItem: function (k) { return Object.prototype.hasOwnProperty.call(data, k) ? data[k] : null; },
+            setItem: function (k, v) { data[String(k)] = String(v); },
+            removeItem: function (k) { delete data[String(k)]; },
+            clear: function () { data = {}; },
+            key: function (i) { var ks = Object.keys(data); return i >= 0 && i < ks.length ? ks[i] : null; },
+            get length() { return Object.keys(data).length; }
+          };
+        }
+
+        function ensureStorage(name) {
+          try {
+            var s = window[name];
+            if (!s) throw new Error('missing');
+            var probe = '__icdl_probe__';
+            s.setItem(probe, '1');
+            s.removeItem(probe);
+          } catch (e) {
+            try {
+              var ram = makeRamStorage();
+              Object.defineProperty(window, name, {
+                configurable: true,
+                enumerable: true,
+                get: function () { return ram; }
+              });
+            } catch (e2) {}
+          }
+        }
+
+        ensureStorage('localStorage');
+        ensureStorage('sessionStorage');
+
+        try {
+          var _idb = window.indexedDB;
+          void _idb;
+        } catch (e) {
+          try {
+            Object.defineProperty(window, 'indexedDB', {
+              configurable: true,
+              get: function () { return undefined; }
+            });
+          } catch (e2) {}
+        }
+
+        function showFatalError(title, detail) {
+          try {
+            var boxId = '__icdl_fatal_error_overlay__';
+            var render = function () {
+              var parent = document.body || document.documentElement;
+              if (!parent) return;
+              var existing = document.getElementById(boxId);
+              if (!existing) {
+                existing = document.createElement('div');
+                existing.id = boxId;
+                existing.setAttribute('dir', 'rtl');
+                existing.style.cssText =
+                  'position:fixed;top:12px;left:12px;right:12px;z-index:2147483647;' +
+                  'background:#fef2f2;border:2px solid #dc2626;color:#7f1d1d;' +
+                  'border-radius:12px;padding:14px 16px;font-family:Vazirmatn,Tahoma,sans-serif;' +
+                  'box-shadow:0 12px 30px rgba(0,0,0,0.22);max-height:70vh;overflow:auto;';
+                parent.appendChild(existing);
+              }
+              existing.innerHTML =
+                '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">' +
+                '<strong style="font-size:14px;color:#991b1b;">' + title + '</strong>' +
+                '<div style="display:flex;gap:6px;">' +
+                '<button onclick="location.reload()" style="background:#dc2626;color:#fff;border:none;border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;">تازه‌سازی</button>' +
+                '<button onclick="var el=document.getElementById(\'' + boxId + '\');if(el)el.remove();" style="background:#fff;color:#7f1d1d;border:1px solid #fca5a5;border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;">بستن</button>' +
+                '</div></div>' +
+                '<pre dir="ltr" style="margin:0;white-space:pre-wrap;word-break:break-word;font-size:11px;line-height:1.5;background:#fff;border:1px solid #fecaca;border-radius:8px;padding:8px;color:#450a0a;">' +
+                String(detail || 'Unknown error').replace(/[&<>]/g, function (c) { return c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'; }) +
+                '</pre>';
+            };
+            if (document.body) {
+              render();
+            } else {
+              document.addEventListener('DOMContentLoaded', render, { once: true });
+            }
+          } catch (e) {}
+        }
+
+        window.onerror = function (msg, src, line, col, err) {
+          var detail = String(msg || 'Script error');
+          if (src) detail += '\nFile: ' + src + (line ? ':' + line + (col ? ':' + col : '') : '');
+          if (err && err.stack) detail += '\n' + err.stack;
+          showFatalError('خطای اجرای برنامه (گزارش خودکار)', detail);
+          return false;
+        };
+
+        window.onunhandledrejection = function (event) {
+          var reason = event && event.reason;
+          var detail = reason ? (reason.stack || reason.message || String(reason)) : 'Unhandled Promise Rejection';
+          showFatalError('خطای عملیات ناهمگام (Promise Rejection)', detail);
+        };
+      })();
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>آکادمی هوشمند ICDL | آموزش و آزمون مهارت‌های هفت‌گانه رایانه</title>
     <meta name="description" content="سامانه جامع آموزش، تمرین عملی و آزمون مهارت‌های هفت‌گانه ICDL ویژه استفاده شخصی و خانوادگی با پشتیبانی آفلاین و قابلیت نصب روی موبایل و دسکتاپ" />

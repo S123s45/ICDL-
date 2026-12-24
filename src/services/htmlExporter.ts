@@ -46,6 +46,9 @@ export async function getStandaloneHtmlPayload(): Promise<{ html: string; byteSi
   if (rootEl) {
     rootEl.innerHTML = '';
   }
+  docClone.querySelectorAll('script[type="module"]').forEach((scriptEl) => {
+    scriptEl.removeAttribute('type');
+  });
   const html = `<!doctype html>\n${docClone.outerHTML}`;
   const byteSize = new Blob([html], { type: 'text/html;charset=utf-8' }).size;
   return { html, byteSize, source: 'dom' };

@@ -3,6 +3,7 @@ import { LESSONS_PART_1 } from '../data/lessonsPart1';
 import { LESSONS_PART_2 } from '../data/lessonsPart2';
 import { DEFAULT_CURRICULUM_CONFIG, DEFAULT_MODULES } from '../data/modules';
 import { DEFAULT_EXERCISES, DEFAULT_VIDEOS } from '../data/videosAndExercises';
+import { safeStorage } from '../utils/safeStorage';
 import {
   CurriculumConfig,
   Lesson,
@@ -209,7 +210,7 @@ export function loadCustomQuestionsBackup(): CustomQuestionsBackupPayload {
   };
   if (typeof localStorage === 'undefined') return empty;
   try {
-    const raw = localStorage.getItem(CUSTOM_QUESTIONS_KEY);
+    const raw = safeStorage.getItem(CUSTOM_QUESTIONS_KEY);
     if (!raw) return empty;
     const parsed = JSON.parse(raw) as Partial<CustomQuestionsBackupPayload>;
     return {
@@ -272,7 +273,7 @@ export function saveCustomQuestionsBackupFromStore(
       deletedMcqIds: Array.from(deletedMcqSet),
       deletedWrittenIds: Array.from(deletedWrSet),
     };
-    localStorage.setItem(CUSTOM_QUESTIONS_KEY, JSON.stringify(nextPayload));
+    safeStorage.setItem(CUSTOM_QUESTIONS_KEY, JSON.stringify(nextPayload));
   } catch {
     // ignore storage quota errors
   }
@@ -290,7 +291,7 @@ export function upsertCustomQuestionBackup(
       if (!normalized) return;
       const nextMcq = [normalized, ...prev.mcq.filter((q) => q.id !== normalized.id)];
       const nextDeleted = prev.deletedMcqIds.filter((id) => id !== normalized.id);
-      localStorage.setItem(
+      safeStorage.setItem(
         CUSTOM_QUESTIONS_KEY,
         JSON.stringify({ ...prev, mcq: nextMcq, deletedMcqIds: nextDeleted })
       );
@@ -299,7 +300,7 @@ export function upsertCustomQuestionBackup(
       if (!normalized) return;
       const nextWr = [normalized, ...prev.written.filter((q) => q.id !== normalized.id)];
       const nextDeleted = prev.deletedWrittenIds.filter((id) => id !== normalized.id);
-      localStorage.setItem(
+      safeStorage.setItem(
         CUSTOM_QUESTIONS_KEY,
         JSON.stringify({ ...prev, written: nextWr, deletedWrittenIds: nextDeleted })
       );
@@ -314,7 +315,7 @@ export function removeCustomQuestionBackup(kind: 'mcq' | 'written', id: string):
   try {
     const prev = loadCustomQuestionsBackup();
     if (kind === 'mcq') {
-      localStorage.setItem(
+      safeStorage.setItem(
         CUSTOM_QUESTIONS_KEY,
         JSON.stringify({
           ...prev,
@@ -323,7 +324,7 @@ export function removeCustomQuestionBackup(kind: 'mcq' | 'written', id: string):
         })
       );
     } else {
-      localStorage.setItem(
+      safeStorage.setItem(
         CUSTOM_QUESTIONS_KEY,
         JSON.stringify({
           ...prev,
@@ -396,7 +397,7 @@ export function getMergedMcqBank(stateMcqs?: MCQQuestion[], modules?: SkillModul
   let storedMcqs: MCQQuestion[] = [];
   if (typeof localStorage !== 'undefined') {
     try {
-      const raw = localStorage.getItem(KEYS.CONTENT);
+      const raw = safeStorage.getItem(KEYS.CONTENT);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<CustomContentStore>;
         if (Array.isArray(parsed.mcqQuestions)) {
@@ -426,7 +427,7 @@ export function getMergedWrittenBank(
   let storedWrittens: WrittenQuestion[] = [];
   if (typeof localStorage !== 'undefined') {
     try {
-      const raw = localStorage.getItem(KEYS.CONTENT);
+      const raw = safeStorage.getItem(KEYS.CONTENT);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<CustomContentStore>;
         if (Array.isArray(parsed.writtenQuestions)) {
@@ -451,7 +452,7 @@ export function getMergedWrittenBank(
 export function getCloudSyncedTimestamp(): number {
   if (typeof localStorage === 'undefined') return 0;
   try {
-    const raw = localStorage.getItem(CLOUD_SYNCED_TIMESTAMP_KEY);
+    const raw = safeStorage.getItem(CLOUD_SYNCED_TIMESTAMP_KEY);
     const num = raw ? Number(raw) : 0;
     return Number.isFinite(num) && num > 0 ? num : 0;
   } catch {
@@ -463,16 +464,15 @@ export function saveCloudSyncedTimestamp(timestamp: number): void {
   if (typeof localStorage === 'undefined') return;
   if (!Number.isFinite(timestamp) || timestamp <= 0) return;
   try {
-    localStorage.setItem(CLOUD_SYNCED_TIMESTAMP_KEY, String(Math.floor(timestamp)));
+    safeStorage.setItem(CLOUD_SYNCED_TIMESTAMP_KEY, String(Math.floor(timestamp)));
   } catch {
     // ignore storage errors
   }
 }
 
 export function hasCustomOwnerPasscode(): boolean {
-  if (typeof localStorage === 'undefined') return false;
   try {
-    return Boolean((localStorage.getItem(OWNER_CUSTOM_PASS_KEY) || '').trim());
+    return Boolean((safeStorage.getItem(OWNER_CUSTOM_PASS_KEY) || '').trim());
   } catch {
     return false;
   }
@@ -480,14 +480,18 @@ export function hasCustomOwnerPasscode(): boolean {
 
 export function saveOwnerCustomPasscode(newPass: string): void {
   const clean = newPass.trim();
-  if (!clean || typeof localStorage === 'undefined') return;
-  localStorage.setItem(OWNER_CUSTOM_PASS_KEY, clean);
+  if (!clean) return;
+  try {
+    safeStorage.setItem(OWNER_CUSTOM_PASS_KEY, clean);
+  } catch {
+    // fallback handled by safeStorage
+  }
 }
 
 export function loadIsDeviceOwner(): boolean {
   if (typeof window === 'undefined') return false;
   try {
-    return localStorage.getItem(KEYS.DEVICE_OWNER) === 'true';
+    return safeStorage.getItem(KEYS.DEVICE_OWNER) === 'true';
   } catch {
     return false;
   }
@@ -496,7 +500,7 @@ export function loadIsDeviceOwner(): boolean {
 export function saveIsDeviceOwner(isOwner: boolean): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(KEYS.DEVICE_OWNER, isOwner ? 'true' : 'false');
+    safeStorage.setItem(KEYS.DEVICE_OWNER, isOwner ? 'true' : 'false');
   } catch {
     // ignore storage errors
   }
@@ -536,7 +540,7 @@ export function saveInstalledReleaseNotes(notes?: string | string[] | null): voi
   try {
     const normalized = normalizeReleaseNotes(notes);
     if (normalized.length > 0) {
-      localStorage.setItem(KEYS.INSTALLED_RELEASE_NOTES, JSON.stringify(normalized));
+      safeStorage.setItem(KEYS.INSTALLED_RELEASE_NOTES, JSON.stringify(normalized));
     }
   } catch {
     // ignore storage quota errors
@@ -546,7 +550,7 @@ export function saveInstalledReleaseNotes(notes?: string | string[] | null): voi
 export function getInstalledReleaseNotes(): string[] | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(KEYS.INSTALLED_RELEASE_NOTES);
+    const raw = safeStorage.getItem(KEYS.INSTALLED_RELEASE_NOTES);
     if (raw) {
       const parsed = JSON.parse(raw) as unknown;
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -568,12 +572,12 @@ export function hydrateEmbeddedSeedSync(): void {
   const seed = getEmbeddedSeed();
   if (!seed) return;
   try {
-    if (seed.is_device_owner === false && localStorage.getItem(KEYS.DEVICE_OWNER) !== 'true') {
-      localStorage.setItem(KEYS.DEVICE_OWNER, 'false');
+    if (seed.is_device_owner === false && safeStorage.getItem(KEYS.DEVICE_OWNER) !== 'true') {
+      safeStorage.setItem(KEYS.DEVICE_OWNER, 'false');
     }
-    const existingRaw = localStorage.getItem(KEYS.CONTENT);
-    const appliedVer = localStorage.getItem(KEYS.APPLIED_SEED_VERSION);
-    const hasCloudSync = Boolean(localStorage.getItem(CLOUD_SYNCED_TIMESTAMP_KEY));
+    const existingRaw = safeStorage.getItem(KEYS.CONTENT);
+    const appliedVer = safeStorage.getItem(KEYS.APPLIED_SEED_VERSION);
+    const hasCloudSync = Boolean(safeStorage.getItem(CLOUD_SYNCED_TIMESTAMP_KEY));
     const shouldApply =
       !existingRaw || (!hasCloudSync && (!appliedVer || compareSemver(seed.version, appliedVer) > 0));
     if (shouldApply) {
@@ -594,9 +598,9 @@ export function hydrateEmbeddedSeedSync(): void {
         },
         seedVersion: seed.version,
       };
-      localStorage.setItem(KEYS.CONTENT, JSON.stringify(nextContent));
-      localStorage.setItem(KEYS.APPLIED_SEED_VERSION, seed.version);
-      localStorage.setItem(KEYS.PUBLISHED_VERSION, seed.version);
+      safeStorage.setItem(KEYS.CONTENT, JSON.stringify(nextContent));
+      safeStorage.setItem(KEYS.APPLIED_SEED_VERSION, seed.version);
+      safeStorage.setItem(KEYS.PUBLISHED_VERSION, seed.version);
       saveInstalledReleaseNotes(seed.releaseNotes);
     }
   } catch {
@@ -608,13 +612,13 @@ export async function hydrateEmbeddedSeedVaultFiles(): Promise<number> {
   const seed = getEmbeddedSeed();
   if (!seed || !Array.isArray(seed.vaultFiles) || seed.vaultFiles.length === 0) return 0;
   try {
-    const appliedVaultVer = localStorage.getItem(KEYS.APPLIED_VAULT_VERSION);
+    const appliedVaultVer = safeStorage.getItem(KEYS.APPLIED_VAULT_VERSION);
     if (appliedVaultVer && compareSemver(seed.version, appliedVaultVer) <= 0) {
       return 0;
     }
     const restored = await restoreVaultFilesFromSeed(seed.vaultFiles);
     if (restored > 0) {
-      localStorage.setItem(KEYS.APPLIED_VAULT_VERSION, seed.version);
+      safeStorage.setItem(KEYS.APPLIED_VAULT_VERSION, seed.version);
     }
     return restored;
   } catch {
@@ -629,9 +633,9 @@ export function recordPublishedVersionMetadata(
   serverTimestamp?: number
 ): void {
   try {
-    localStorage.setItem(KEYS.PUBLISHED_VERSION, nextVersion);
-    localStorage.setItem(KEYS.APPLIED_SEED_VERSION, nextVersion);
-    localStorage.setItem(KEYS.APPLIED_VAULT_VERSION, nextVersion);
+    safeStorage.setItem(KEYS.PUBLISHED_VERSION, nextVersion);
+    safeStorage.setItem(KEYS.APPLIED_SEED_VERSION, nextVersion);
+    safeStorage.setItem(KEYS.APPLIED_VAULT_VERSION, nextVersion);
     saveContentStore({
       ...updatedContent,
       seedVersion: nextVersion,
@@ -874,7 +878,7 @@ function isLegacyRemovedAdminProfile(p: Partial<UserProfile> | null | undefined)
 
 export function loadProfiles(): UserProfile[] {
   try {
-    const raw = localStorage.getItem(KEYS.PROFILES);
+    const raw = safeStorage.getItem(KEYS.PROFILES);
     if (raw) {
       const parsed = JSON.parse(raw) as UserProfile[];
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -902,10 +906,10 @@ export function loadProfiles(): UserProfile[] {
 
         if (hadLegacyAdmin) {
           try {
-            localStorage.removeItem(`${KEYS.USER_PREFIX}profile_family_admin`);
-            const activeId = localStorage.getItem(KEYS.ACTIVE_PROFILE);
+            safeStorage.removeItem(`${KEYS.USER_PREFIX}profile_family_admin`);
+            const activeId = safeStorage.getItem(KEYS.ACTIVE_PROFILE);
             if (activeId === 'profile_family_admin' || (activeId && !cleaned.some((p) => p.id === activeId))) {
-              localStorage.removeItem(KEYS.ACTIVE_PROFILE);
+              safeStorage.removeItem(KEYS.ACTIVE_PROFILE);
             }
           } catch {
             // ignore storage cleanup failure
@@ -925,10 +929,10 @@ export function loadProfiles(): UserProfile[] {
   }
 
   try {
-    localStorage.removeItem(`${KEYS.USER_PREFIX}profile_family_admin`);
-    const activeId = localStorage.getItem(KEYS.ACTIVE_PROFILE);
+    safeStorage.removeItem(`${KEYS.USER_PREFIX}profile_family_admin`);
+    const activeId = safeStorage.getItem(KEYS.ACTIVE_PROFILE);
     if (activeId === 'profile_family_admin') {
-      localStorage.removeItem(KEYS.ACTIVE_PROFILE);
+      safeStorage.removeItem(KEYS.ACTIVE_PROFILE);
     }
   } catch {
     // ignore
@@ -956,7 +960,7 @@ export function saveProfiles(profiles: UserProfile[]): void {
     const learnersOnly = profiles
       .filter((p) => !isLegacyRemovedAdminProfile(p))
       .map((p) => ({ ...p, role: 'learner' as const }));
-    localStorage.setItem(KEYS.PROFILES, JSON.stringify(learnersOnly));
+    safeStorage.setItem(KEYS.PROFILES, JSON.stringify(learnersOnly));
   } catch {
     // ignore quota errors
   }
@@ -964,7 +968,7 @@ export function saveProfiles(profiles: UserProfile[]): void {
 
 export function loadActiveProfileId(): string | null {
   try {
-    return localStorage.getItem(KEYS.ACTIVE_PROFILE);
+    return safeStorage.getItem(KEYS.ACTIVE_PROFILE);
   } catch {
     return null;
   }
@@ -973,9 +977,9 @@ export function loadActiveProfileId(): string | null {
 export function saveActiveProfileId(profileId: string | null): void {
   try {
     if (profileId) {
-      localStorage.setItem(KEYS.ACTIVE_PROFILE, profileId);
+      safeStorage.setItem(KEYS.ACTIVE_PROFILE, profileId);
     } else {
-      localStorage.removeItem(KEYS.ACTIVE_PROFILE);
+      safeStorage.removeItem(KEYS.ACTIVE_PROFILE);
     }
   } catch {
     // ignore
@@ -986,7 +990,7 @@ export function loadLearningRecord(profileId: string): UserLearningRecord {
   const safeProfileId = typeof profileId === 'string' && profileId.trim() ? profileId.trim() : 'profile_demo_learner';
   const fallback = createEmptyLearningRecord(safeProfileId);
   try {
-    const raw = localStorage.getItem(`${KEYS.USER_PREFIX}${safeProfileId}`);
+    const raw = safeStorage.getItem(`${KEYS.USER_PREFIX}${safeProfileId}`);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<UserLearningRecord> | null;
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -1050,7 +1054,7 @@ export function loadLearningRecord(profileId: string): UserLearningRecord {
 
 export function saveLearningRecord(record: UserLearningRecord): void {
   try {
-    localStorage.setItem(`${KEYS.USER_PREFIX}${record.profileId}`, JSON.stringify(record));
+    safeStorage.setItem(`${KEYS.USER_PREFIX}${record.profileId}`, JSON.stringify(record));
   } catch {
     // ignore
   }
@@ -1058,7 +1062,7 @@ export function saveLearningRecord(record: UserLearningRecord): void {
 
 export function deleteLearningRecord(profileId: string): void {
   try {
-    localStorage.removeItem(`${KEYS.USER_PREFIX}${profileId}`);
+    safeStorage.removeItem(`${KEYS.USER_PREFIX}${profileId}`);
   } catch {
     // ignore
   }
@@ -1205,7 +1209,7 @@ export function loadContentStore(options?: { lazyBanks?: boolean }): CustomConte
     ? { mcq: [], written: [], deletedMcqIds: [], deletedWrittenIds: [] }
     : loadCustomQuestionsBackup();
   try {
-    const raw = localStorage.getItem(KEYS.CONTENT);
+    const raw = safeStorage.getItem(KEYS.CONTENT);
     if (!raw) {
       if (lazyBanks) {
         return defaults;
@@ -1386,12 +1390,12 @@ export function saveContentStore(store: CustomContentStore): void {
     writtenQuestions: normalizedWrittens,
   };
   try {
-    localStorage.setItem(KEYS.CONTENT, JSON.stringify(payload));
+    safeStorage.setItem(KEYS.CONTENT, JSON.stringify(payload));
   } catch {
     // Fallback if localStorage quota is tight (e.g. Android WebView): avoid duplicating videos array inside every lesson
     try {
       const compactLessons = synced.lessons.map(({ videos: _dupVideos, ...rest }) => rest);
-      localStorage.setItem(
+      safeStorage.setItem(
         KEYS.CONTENT,
         JSON.stringify({
           ...payload,
@@ -1404,7 +1408,7 @@ export function saveContentStore(store: CustomContentStore): void {
         const ultraCompactLessons = synced.lessons.map(
           ({ videos: _dupVideos, customImageDataUrl: _heavyImg, ...rest }) => rest
         );
-        localStorage.setItem(
+        safeStorage.setItem(
           KEYS.CONTENT,
           JSON.stringify({
             ...payload,
@@ -1420,7 +1424,7 @@ export function saveContentStore(store: CustomContentStore): void {
 
 export function loadFeedbackItems(): StudentFeedbackItem[] {
   try {
-    const raw = localStorage.getItem(KEYS.FEEDBACK);
+    const raw = safeStorage.getItem(KEYS.FEEDBACK);
     if (raw) {
       const parsed = JSON.parse(raw) as StudentFeedbackItem[];
       if (Array.isArray(parsed)) return parsed;
@@ -1433,7 +1437,7 @@ export function loadFeedbackItems(): StudentFeedbackItem[] {
 
 export function saveFeedbackItems(items: StudentFeedbackItem[]): void {
   try {
-    localStorage.setItem(KEYS.FEEDBACK, JSON.stringify(items));
+    safeStorage.setItem(KEYS.FEEDBACK, JSON.stringify(items));
   } catch {
     // ignore
   }
@@ -1588,7 +1592,7 @@ export async function verifyAdminPasscode(entered: string, customHash?: string):
   if (!clean) return false;
   try {
     if (typeof localStorage !== 'undefined') {
-      const customPass = (localStorage.getItem(OWNER_CUSTOM_PASS_KEY) || '').trim();
+      const customPass = (safeStorage.getItem(OWNER_CUSTOM_PASS_KEY) || '').trim();
       if (customPass) {
         return clean === customPass;
       }
