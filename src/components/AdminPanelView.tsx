@@ -121,6 +121,32 @@ const VISUAL_KEY_OPTIONS: { value: LessonVisualKey; label: string }[] = [
   { value: 'office', label: 'نمای کلی آفیس' },
 ];
 
+const CloudLearnerAvatar: React.FC<{ name: string; avatar: string }> = ({ name, avatar }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+  React.useEffect(() => {
+    setImgFailed(false);
+  }, [avatar]);
+  if (avatar && !imgFailed) {
+    return (
+      <img
+        src={avatar}
+        alt={name}
+        onError={() => setImgFailed(true)}
+        className="w-12 h-12 shrink-0 rounded-full object-cover border border-slate-300 dark:border-slate-700"
+      />
+    );
+  }
+  const initial = (name || 'م').trim().charAt(0) || 'م';
+  return (
+    <div
+      className="w-12 h-12 shrink-0 rounded-full flex items-center justify-center bg-sky-100 text-sky-800 dark:bg-sky-900/60 dark:text-sky-200 border border-sky-200 dark:border-sky-800 text-base font-bold"
+      title={name}
+    >
+      {initial}
+    </div>
+  );
+};
+
 export const AdminPanelView: React.FC = () => {
   const {
     activeProfile,
@@ -1484,12 +1510,7 @@ export const AdminPanelView: React.FC = () => {
                     key={learner.deviceId}
                     className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/50"
                   >
-                    <ProfileAvatar
-                      name={learner.name}
-                      avatarId={learner.avatarId || 'human-2'}
-                      avatarDataUrl={learner.avatar || undefined}
-                      size="md"
-                    />
+                    <CloudLearnerAvatar name={learner.name} avatar={learner.avatar} />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
                         {learner.name}

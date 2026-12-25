@@ -9,13 +9,23 @@ export const LEARNER_REGISTRY_ACCESS_KEY =
 
 const DEVICE_ID_STORAGE_KEY = 'icdl_device_id_v1';
 const LAST_SYNC_STATUS_KEY = 'icdl_learner_registry_last_status_v1';
-const MAX_AVATAR_BYTES = 3072; // strictly under 3 KB
+const LAST_REAL_NAME_STORAGE_KEY = 'icdl_last_real_learner_name_v1';
+const PROFILES_STORAGE_KEY = 'icdl_family_v1_profiles';
+const ACTIVE_PROFILE_STORAGE_KEY = 'icdl_family_v1_active_profile';
+const DEFAULT_PLACEHOLDER_NAME = 'مهارت‌جو';
 
+// Target 72x72 JPEG q=0.6 (~1.5-2.8 KB binary); step down quality only if an unusually detailed photo is too large
+const MAX_AVATAR_BINARY_BYTES = 4500;
+
+/**
+ * Strictly minimal entry stored in JSONBin v3:
+ * { deviceId, name, avatar, lastSeen }
+ * Zero scores, lesson progress, notes, exam attempts, PINs, or dashboard data.
+ */
 export interface CloudLearnerEntry {
   deviceId: string;
   name: string;
   avatar: string;
-  avatarId?: string;
   lastSeen: string;
 }
 
@@ -25,6 +35,12 @@ export interface LearnerSyncStatus {
   httpStatus?: number;
   message: string;
   at: string;
+}
+
+interface StoredProfileSnapshot {
+  name?: string;
+  avatarId?: string;
+  avatarDataUrl?: string;
 }
 
 let inFlightSync: Promise<LearnerSyncStatus | null> | null = null;
@@ -79,6 +95,52 @@ function recordSyncStatus(status: LearnerSyncStatus): void {
   });
 }
 
+function isRealCustomName(name: string | undefined | null): boolean {
+  const clean = (name || '').trim();
+  return clean.length > 0 && clean !== DEFAULT_PLACEHOLDER_NAME;
+}
+
+function readRememberedRealName(): string {
+  try {
+    const saved = (safeStorage.getItem(LAST_REAL_NAME_STORAGE_KEY) || '').trim();
+    return isRealCustomName(saved) ? saved : '';
+  } catch {
+    return '';
+  }
+}
+
+function writeRememberedRealName(name: string): void {
+  const clean = name.trim();
+  if (!isRealCustomName(clean)) return;
+  try {
+    safeStorage.setItem(LAST_REAL_NAME_STORAGE_KEY, clean.slice(0, 80));
+  } catch {
+    // ignore storage quota failures
+  }
+}
+
+function readActiveProfileFromStorage(): StoredProfileSnapshot | null {
+  try {
+    const rawProfiles = safeStorage.getItem(PROFILES_STORAGE_KEY);
+    if (!rawProfiles) return null;
+    const parsed = JSON.parse(rawProfiles);
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    const activeId = safeStorage.getItem(ACTIVE_PROFILE_STORAGE_KEY);
+    const chosen =
+      (activeId ? parsed.find((p) => p && typeof p === 'object' && p.id === activeId) : null) ||
+      parsed[0];
+    if (!chosen || typeof chosen !== 'object') return null;
+    const obj = chosen as Record<string, unknown>;
+    return {
+      name: typeof obj.name === 'string' ? obj.name.trim() : undefined,
+      avatarId: typeof obj.avatarId === 'string' ? obj.avatarId : undefined,
+      avatarDataUrl: typeof obj.avatarDataUrl === 'string' ? obj.avatarDataUrl : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function getOrCreateDeviceId(): string {
   try {
     const existing = safeStorage.getItem(DEVICE_ID_STORAGE_KEY);
@@ -125,22 +187,60 @@ function sanitizeLearnerEntry(raw: unknown): CloudLearnerEntry | null {
       : new Date().toISOString();
 
   const avatar = isSafeAvatarUrl(obj.avatar) ? obj.avatar.trim() : '';
-  const avatarId =
-    typeof obj.avatarId === 'string' && AVATAR_PRESETS.some((p) => p.id === obj.avatarId)
-      ? obj.avatarId
-      : undefined;
 
   return {
     deviceId: deviceId.slice(0, 80),
     name: name.slice(0, 80),
     avatar,
-    ...(avatarId ? { avatarId } : {}),
     lastSeen,
   };
 }
 
+/**
+ * Merges two entries belonging to the same deviceId so every device has strictly ONE card.
+ * Never lets the default placeholder name overwrite a previously saved real name,
+ * and preserves the newest non-empty valid avatar.
+ */
+function mergeSameDeviceEntries(existing: CloudLearnerEntry, incoming: CloudLearnerEntry): CloudLearnerEntry {
+  const existingTs = Date.parse(existing.lastSeen) || 0;
+  const incomingTs = Date.parse(incoming.lastSeen) || 0;
+  const newer = incomingTs >= existingTs ? incoming : existing;
+  const older = incomingTs >= existingTs ? existing : incoming;
+
+  let mergedName = newer.name;
+  if (!isRealCustomName(newer.name) && isRealCustomName(older.name)) {
+    mergedName = older.name;
+  }
+
+  const mergedAvatar = newer.avatar || older.avatar || '';
+  const mergedLastSeen = newer.lastSeen || older.lastSeen || new Date().toISOString();
+
+  return {
+    deviceId: newer.deviceId,
+    name: mergedName.slice(0, 80),
+    avatar: mergedAvatar,
+    lastSeen: mergedLastSeen,
+  };
+}
+
+function deduplicateUsersByDevice(list: CloudLearnerEntry[]): CloudLearnerEntry[] {
+  const map = new Map<string, CloudLearnerEntry>();
+  for (const entry of list) {
+    const prev = map.get(entry.deviceId);
+    if (!prev) {
+      map.set(entry.deviceId, entry);
+    } else {
+      map.set(entry.deviceId, mergeSameDeviceEntries(prev, entry));
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => (Date.parse(b.lastSeen) || 0) - (Date.parse(a.lastSeen) || 0));
+}
+
 function extractUsersArray(data: unknown): CloudLearnerEntry[] {
-  const root = data && typeof data === 'object' ? (data as { record?: { users?: unknown }; users?: unknown }) : null;
+  const root =
+    data && typeof data === 'object'
+      ? (data as { record?: { users?: unknown }; users?: unknown })
+      : null;
   const rawUsers = root?.record?.users || root?.users || [];
   if (!Array.isArray(rawUsers)) return [];
   const list: CloudLearnerEntry[] = [];
@@ -148,7 +248,7 @@ function extractUsersArray(data: unknown): CloudLearnerEntry[] {
     const clean = sanitizeLearnerEntry(item);
     if (clean) list.push(clean);
   }
-  return list;
+  return deduplicateUsersByDevice(list);
 }
 
 async function readResponseErrorDetail(res: Response): Promise<string> {
@@ -180,7 +280,7 @@ function loadImage(src: string, crossOriginAnonymous: boolean): Promise<HTMLImag
     }
     const timer = setTimeout(() => {
       reject(new Error('image_load_timeout'));
-    }, 3500);
+    }, 4500);
     img.onload = () => {
       clearTimeout(timer);
       resolve(img);
@@ -193,22 +293,22 @@ function loadImage(src: string, crossOriginAnonymous: boolean): Promise<HTMLImag
   });
 }
 
-function renderTinyJpeg(img: HTMLImageElement, size: number, quality: number): string {
+function renderCenterCroppedJpeg(img: HTMLImageElement, size: number, quality: number): string {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
-  // White background avoids dark/black transparency artifacts when converting PNG/SVG to JPEG
+  // White background avoids black artifacts when converting transparent PNG/SVG to JPEG
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, size, size);
 
-  const w = img.naturalWidth || img.width || size;
-  const h = img.naturalHeight || img.height || size;
-  const minSide = Math.max(1, Math.min(w, h));
-  const sx = (w - minSide) / 2;
-  const sy = (h - minSide) / 2;
+  const nw = img.naturalWidth || img.width || size;
+  const nh = img.naturalHeight || img.height || size;
+  const minSide = Math.max(1, Math.min(nw, nh));
+  const sx = Math.floor((nw - minSide) / 2);
+  const sy = Math.floor((nh - minSide) / 2);
   ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
 
   const out = canvas.toDataURL('image/jpeg', quality);
@@ -216,9 +316,9 @@ function renderTinyJpeg(img: HTMLImageElement, size: number, quality: number): s
 }
 
 /**
- * Compresses learner avatar on canvas to max 64x64 JPEG with quality 0.5 (strictly < 3 KB).
- * If image loading, CORS, or canvas export fails, returns '' cleanly so the user's name
- * is ALWAYS registered without an avatar.
+ * Waits for img.onload, performs square center-crop using naturalWidth/naturalHeight,
+ * and exports a 72x72 JPEG with quality 0.6. Returns '' cleanly if loading/CORS/canvas fails
+ * so the learner's real name is ALWAYS registered without crashing.
  */
 export async function compressAvatarForCloud(input: {
   avatarDataUrl?: string;
@@ -241,15 +341,17 @@ export async function compressAvatarForCloud(input: {
   try {
     const img = await loadImage(sourceUrl, true);
     const attempts: Array<{ size: number; quality: number }> = [
-      { size: 64, quality: 0.5 },
-      { size: 56, quality: 0.45 },
-      { size: 48, quality: 0.4 },
-      { size: 40, quality: 0.35 },
+      { size: 72, quality: 0.6 },
+      { size: 72, quality: 0.5 },
+      { size: 64, quality: 0.45 },
     ];
+    let lastValid = '';
     for (const attempt of attempts) {
       try {
-        const candidate = renderTinyJpeg(img, attempt.size, attempt.quality);
-        if (candidate && candidate.length < MAX_AVATAR_BYTES && estimateDataUrlBytes(candidate) < MAX_AVATAR_BYTES) {
+        const candidate = renderCenterCroppedJpeg(img, attempt.size, attempt.quality);
+        if (!candidate) continue;
+        lastValid = candidate;
+        if (estimateDataUrlBytes(candidate) <= MAX_AVATAR_BINARY_BYTES) {
           return candidate;
         }
       } catch {
@@ -257,14 +359,14 @@ export async function compressAvatarForCloud(input: {
         return '';
       }
     }
-    return '';
+    return lastValid && estimateDataUrlBytes(lastValid) <= 6500 ? lastValid : '';
   } catch {
     return '';
   }
 }
 
-function quickSig(deviceId: string, name: string, avatarId: string, avatar: string): string {
-  return `${deviceId}|${name}|${avatarId}|${avatar.length}:${avatar.slice(-24)}`;
+function quickSig(deviceId: string, name: string, avatar: string): string {
+  return `${deviceId}|${name}|${avatar.length}:${avatar.slice(-24)}`;
 }
 
 export async function fetchRegisteredLearners(): Promise<{
@@ -299,11 +401,7 @@ export async function fetchRegisteredLearners(): Promise<{
       };
     }
     const data = await res.json();
-    const users = extractUsersArray(data).sort((a, b) => {
-      const ta = Date.parse(a.lastSeen) || 0;
-      const tb = Date.parse(b.lastSeen) || 0;
-      return tb - ta;
-    });
+    const users = extractUsersArray(data);
     return { ok: true, users, httpStatus: res.status };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err || 'Network error');
@@ -316,10 +414,10 @@ export async function fetchRegisteredLearners(): Promise<{
 }
 
 /**
- * Registers or updates ONLY the learner's deviceId, display name,
- * tiny compressed avatar (max 64x64 JPEG q=0.5, strictly < 3 KB, or '' on error),
- * optional preset avatarId, and lastSeen timestamp.
- * Strictly NEVER sends scores, progress, notes, exam attempts, PINs, or dashboard data.
+ * Registers or updates strictly ONLY { deviceId, name, avatar, lastSeen } in JSONBin v3.
+ * Reads real active profile name/avatar from state + localStorage, never overwrites a saved
+ * real name with the default placeholder «مهارت‌جو», merges duplicate entries for the same
+ * deviceId, and NEVER sends scores, lesson progress, notes, PINs, or dashboard data.
  */
 export async function syncLearnerToCloudRegistry(
   profile: { name: string; avatarId?: string; avatarDataUrl?: string },
@@ -350,25 +448,44 @@ export async function syncLearnerToCloudRegistry(
     targetProfile: { name: string; avatarId?: string; avatarDataUrl?: string },
     force: boolean
   ): Promise<LearnerSyncStatus | null> => {
-    const cleanName = (targetProfile.name || '').trim() || 'مهارت‌جو';
+    const storedProfile = readActiveProfileFromStorage();
+    const incomingName = (targetProfile.name || '').trim();
+    const storedName = (storedProfile?.name || '').trim();
+    const rememberedName = readRememberedRealName();
+
+    // Always prefer the real custom name over default placeholder «مهارت‌جو»
+    let resolvedName = DEFAULT_PLACEHOLDER_NAME;
+    if (isRealCustomName(incomingName)) {
+      resolvedName = incomingName;
+      writeRememberedRealName(resolvedName);
+    } else if (isRealCustomName(storedName)) {
+      resolvedName = storedName;
+      writeRememberedRealName(resolvedName);
+    } else if (rememberedName) {
+      resolvedName = rememberedName;
+    } else if (incomingName) {
+      resolvedName = incomingName;
+    }
+
+    const effectiveAvatarDataUrl =
+      targetProfile.avatarDataUrl !== undefined
+        ? targetProfile.avatarDataUrl
+        : storedProfile?.avatarDataUrl;
+    const effectiveAvatarId = targetProfile.avatarId || storedProfile?.avatarId;
     const deviceId = getOrCreateDeviceId();
-    const avatarId =
-      targetProfile.avatarId && AVATAR_PRESETS.some((p) => p.id === targetProfile.avatarId)
-        ? targetProfile.avatarId
-        : undefined;
 
     try {
       let compressedAvatar = '';
       try {
         compressedAvatar = await compressAvatarForCloud({
-          avatarDataUrl: targetProfile.avatarDataUrl,
-          avatarId,
+          avatarDataUrl: effectiveAvatarDataUrl,
+          avatarId: effectiveAvatarId,
         });
       } catch {
         compressedAvatar = '';
       }
 
-      const sig = quickSig(deviceId, cleanName, avatarId || '', compressedAvatar);
+      const sig = quickSig(deviceId, resolvedName, compressedAvatar);
       if (!force && lastSessionSyncSig === sig) {
         return getLastLearnerSyncStatus();
       }
@@ -397,36 +514,34 @@ export async function syncLearnerToCloudRegistry(
       const users = extractUsersArray(currentData);
 
       const nowIso = new Date().toISOString();
-      const nextEntry: CloudLearnerEntry = {
+      const incomingEntry: CloudLearnerEntry = {
         deviceId,
-        name: cleanName.slice(0, 80),
+        name: resolvedName.slice(0, 80),
         avatar: compressedAvatar,
-        ...(avatarId ? { avatarId } : {}),
         lastSeen: nowIso,
       };
 
       const existingIdx = users.findIndex((u) => u.deviceId === deviceId);
       if (existingIdx >= 0) {
-        // Keep previous valid avatar only if compression failed and avatarId did not change
-        if (!nextEntry.avatar && users[existingIdx].avatar && users[existingIdx].avatarId === nextEntry.avatarId) {
-          nextEntry.avatar = users[existingIdx].avatar;
+        users[existingIdx] = mergeSameDeviceEntries(users[existingIdx], incomingEntry);
+        if (isRealCustomName(users[existingIdx].name)) {
+          writeRememberedRealName(users[existingIdx].name);
         }
-        users[existingIdx] = nextEntry;
       } else {
-        users.push(nextEntry);
+        users.push(incomingEntry);
       }
 
-      // Keep registry compact and sorted newest-first (cap at 500 devices)
-      users.sort((a, b) => (Date.parse(b.lastSeen) || 0) - (Date.parse(a.lastSeen) || 0));
-      const trimmedUsers = users.slice(0, 500);
+      // Final merge/deduplicate guarantee so every deviceId has strictly ONE card in { users }
+      const mergedUsers = deduplicateUsersByDevice(users).slice(0, 500);
 
+      // Strictly minimal payload: { users: [{ deviceId, name, avatar, lastSeen }] }
       const putRes = await fetch(LEARNER_REGISTRY_URL, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
           'X-Access-Key': LEARNER_REGISTRY_ACCESS_KEY,
         },
-        body: JSON.stringify({ users: trimmedUsers }),
+        body: JSON.stringify({ users: mergedUsers }),
       });
 
       if (!putRes.ok) {
@@ -443,13 +558,14 @@ export async function syncLearnerToCloudRegistry(
       }
 
       lastSessionSyncSig = sig;
+      const savedMe = mergedUsers.find((u) => u.deviceId === deviceId) || incomingEntry;
       const okStatus: LearnerSyncStatus = {
         ok: true,
         step: 'PUT',
         httpStatus: putRes.status,
-        message: compressedAvatar
-          ? 'نام و آواتار با موفقیت ثبت شد.'
-          : 'نام کاربر (بدون آواتار) با موفقیت ثبت شد.',
+        message: savedMe.avatar
+          ? `«${savedMe.name}» با آواتار ۷۲×۷۲ ذخیره شد.`
+          : `«${savedMe.name}» (بدون آواتار) ذخیره شد.`,
         at: nowIso,
       };
       recordSyncStatus(okStatus);

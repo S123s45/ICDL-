@@ -558,18 +558,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (updates.newPin !== undefined) {
         nextPinHash = updates.newPin ? await hashPin(updates.newPin) : null;
       }
-      const nextProfiles = profiles.map((p) =>
-        p.id === activeProfile.id
-          ? {
-              ...p,
-              name: updates.name !== undefined ? updates.name.trim() || 'مهارت‌جو' : p.name,
-              avatarId: updates.avatarId || p.avatarId,
-              avatarDataUrl:
-                updates.avatarDataUrl === null ? undefined : updates.avatarDataUrl ?? p.avatarDataUrl,
-              pinHash: nextPinHash,
-            }
-          : p
-      );
+      const nextProfiles = profiles.map((p) => {
+        if (p.id !== activeProfile.id) return p;
+        let nextName = p.name;
+        if (updates.name !== undefined) {
+          const trimmed = updates.name.trim();
+          const hasRealExisting = p.name.trim().length > 0 && p.name.trim() !== 'مهارت‌جو';
+          if (trimmed && !(trimmed === 'مهارت‌جو' && hasRealExisting)) {
+            nextName = trimmed;
+          } else if (!hasRealExisting) {
+            nextName = trimmed || 'مهارت‌جو';
+          }
+        }
+        return {
+          ...p,
+          name: nextName,
+          avatarId: updates.avatarId || p.avatarId,
+          avatarDataUrl:
+            updates.avatarDataUrl === null ? undefined : updates.avatarDataUrl ?? p.avatarDataUrl,
+          pinHash: nextPinHash,
+        };
+      });
       setProfiles(nextProfiles);
       saveProfiles(nextProfiles);
       const updatedActive = nextProfiles.find((p) => p.id === activeProfile.id);
