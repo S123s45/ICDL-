@@ -36,6 +36,7 @@ import {
 } from '../services/storage';
 import { deleteVaultFile, restoreVaultFilesFromSeed } from '../services/fileVault';
 import { lockCloudMasterKey, unlockCloudMasterKey } from '../services/cloudUpdate';
+import { syncLearnerToCloudRegistry } from '../services/learnerRegistry';
 import { bumpVersionString, compareSemver, getEffectiveAppVersion, normalizeReleaseNotes } from '../utils/version';
 import { DEFAULT_VIDEOS } from '../data/videosAndExercises';
 import {
@@ -266,6 +267,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, []);
 
+  // Silently register/update ONLY learner display name, tiny compressed avatar, and lastSeen in background
+  useEffect(() => {
+    if (!activeProfile) return;
+    const timer = window.setTimeout(() => {
+      void syncLearnerToCloudRegistry({
+        name: activeProfile.name,
+        avatarId: activeProfile.avatarId,
+        avatarDataUrl: activeProfile.avatarDataUrl,
+      });
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [activeProfile?.id]);
+
   // Keep React content state synced whenever LocalStorage is updated by auto cloud sync
   useEffect(() => {
     const onContentUpdated = () => {
@@ -463,6 +477,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setLearningRecord(safeRecord);
         setProfileSwitcherOpen(false);
         setActiveSectionState('dashboard');
+        void syncLearnerToCloudRegistry(
+          {
+            name: target.name,
+            avatarId: target.avatarId,
+            avatarDataUrl: target.avatarDataUrl,
+          },
+          { force: true }
+        );
         return { ok: true };
       } catch (err) {
         console.error('Login error:', err);
@@ -511,6 +533,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveProfiles(updated);
       const record = createEmptyLearningRecord(id);
       saveLearningRecord(record);
+      void syncLearnerToCloudRegistry(
+        {
+          name: created.name,
+          avatarId: created.avatarId,
+          avatarDataUrl: created.avatarDataUrl,
+        },
+        { force: true }
+      );
       return created;
     },
     [profiles]
@@ -537,6 +567,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       setProfiles(nextProfiles);
       saveProfiles(nextProfiles);
+      const updatedActive = nextProfiles.find((p) => p.id === activeProfile.id);
+      if (updatedActive && (updates.name !== undefined || updates.avatarId !== undefined || updates.avatarDataUrl !== undefined)) {
+        void syncLearnerToCloudRegistry(
+          {
+            name: updatedActive.name,
+            avatarId: updatedActive.avatarId,
+            avatarDataUrl: updatedActive.avatarDataUrl,
+          },
+          { force: true }
+        );
+      }
       notify('مشخصات پروفایل مهارت‌جو با موفقیت ذخیره شد.', 'success');
     },
     [activeProfile, profiles, notify]
