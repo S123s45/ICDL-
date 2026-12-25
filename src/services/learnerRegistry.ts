@@ -5,12 +5,11 @@ export const LEARNER_REGISTRY_BIN_ID = '6b2d786a20bef432c743d20b';
 export const LEARNER_REGISTRY_URL = `https://api.jsonbin.io/v3/b/${LEARNER_REGISTRY_BIN_ID}`;
 export const LEARNER_REGISTRY_LATEST_URL = `${LEARNER_REGISTRY_URL}/latest`;
 export const LEARNER_REGISTRY_ACCESS_KEY =
-  '$2a$10$amNmQ/cce1Wb64fS60GKGex43uRSFNyH9TOxio7vKQ77wbyKzn.aC';
+  '$2a$10$y96Lg1xBMQTWAtbw81unT.kTIdx7iF3BNV9RFsGEJHQZMwpDamBLG';
 
 const DEVICE_ID_STORAGE_KEY = 'icdl_device_id_v1';
-const LAST_SYNC_STORAGE_KEY = 'icdl_learner_registry_last_sig_v1';
+const LAST_SYNC_STATUS_KEY = 'icdl_learner_registry_last_status_v1';
 const MAX_AVATAR_BYTES = 3072; // strictly under 3 KB
-const DEDUPE_WINDOW_MS = 5 * 60 * 1000; // 5 minutes for identical unchanged syncs
 
 export interface CloudLearnerEntry {
   deviceId: string;
@@ -20,12 +19,65 @@ export interface CloudLearnerEntry {
   lastSeen: string;
 }
 
-interface LastSyncMeta {
-  sig: string;
-  ts: number;
+export interface LearnerSyncStatus {
+  ok: boolean;
+  step: 'IDLE' | 'GET' | 'PUT' | 'NETWORK' | 'OFFLINE';
+  httpStatus?: number;
+  message: string;
+  at: string;
 }
 
-let inFlightSync: Promise<void> | null = null;
+let inFlightSync: Promise<LearnerSyncStatus | null> | null = null;
+let pendingForcedProfile: {
+  profile: { name: string; avatarId?: string; avatarDataUrl?: string };
+  force: boolean;
+} | null = null;
+let lastSessionSyncSig = '';
+
+type StatusListener = (status: LearnerSyncStatus) => void;
+const statusListeners = new Set<StatusListener>();
+
+export function subscribeLearnerSyncStatus(listener: StatusListener): () => void {
+  statusListeners.add(listener);
+  return () => {
+    statusListeners.delete(listener);
+  };
+}
+
+export function getLastLearnerSyncStatus(): LearnerSyncStatus | null {
+  try {
+    const raw = safeStorage.getItem(LAST_SYNC_STATUS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LearnerSyncStatus>;
+    if (typeof parsed.ok === 'boolean' && typeof parsed.message === 'string' && typeof parsed.at === 'string') {
+      return {
+        ok: parsed.ok,
+        step: parsed.step || 'IDLE',
+        ...(typeof parsed.httpStatus === 'number' ? { httpStatus: parsed.httpStatus } : {}),
+        message: parsed.message,
+        at: parsed.at,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function recordSyncStatus(status: LearnerSyncStatus): void {
+  try {
+    safeStorage.setItem(LAST_SYNC_STATUS_KEY, JSON.stringify(status));
+  } catch {
+    // ignore storage quota failures
+  }
+  statusListeners.forEach((fn) => {
+    try {
+      fn(status);
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
 
 export function getOrCreateDeviceId(): string {
   try {
@@ -87,6 +139,39 @@ function sanitizeLearnerEntry(raw: unknown): CloudLearnerEntry | null {
   };
 }
 
+function extractUsersArray(data: unknown): CloudLearnerEntry[] {
+  const root = data && typeof data === 'object' ? (data as { record?: { users?: unknown }; users?: unknown }) : null;
+  const rawUsers = root?.record?.users || root?.users || [];
+  if (!Array.isArray(rawUsers)) return [];
+  const list: CloudLearnerEntry[] = [];
+  for (const item of rawUsers) {
+    const clean = sanitizeLearnerEntry(item);
+    if (clean) list.push(clean);
+  }
+  return list;
+}
+
+async function readResponseErrorDetail(res: Response): Promise<string> {
+  try {
+    const text = (await res.text()).trim();
+    if (!text) return res.statusText || 'پاسخ خالی از سرور';
+    try {
+      const parsed = JSON.parse(text) as { message?: unknown; error?: unknown };
+      if (typeof parsed.message === 'string' && parsed.message.trim()) {
+        return parsed.message.trim();
+      }
+      if (typeof parsed.error === 'string' && parsed.error.trim()) {
+        return parsed.error.trim();
+      }
+    } catch {
+      // plain text fallback
+    }
+    return text.slice(0, 220);
+  } catch {
+    return res.statusText || 'عدم امکان خواندن متن خطا';
+  }
+}
+
 function loadImage(src: string, crossOriginAnonymous: boolean): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -131,8 +216,9 @@ function renderTinyJpeg(img: HTMLImageElement, size: number, quality: number): s
 }
 
 /**
- * Compresses learner avatar to a tiny JPEG (max 72x72, quality 0.6, strictly < 3 KB).
- * Returns '' cleanly if canvas export fails or CORS blocks external image reading.
+ * Compresses learner avatar on canvas to max 64x64 JPEG with quality 0.5 (strictly < 3 KB).
+ * If image loading, CORS, or canvas export fails, returns '' cleanly so the user's name
+ * is ALWAYS registered without an avatar.
  */
 export async function compressAvatarForCloud(input: {
   avatarDataUrl?: string;
@@ -155,15 +241,20 @@ export async function compressAvatarForCloud(input: {
   try {
     const img = await loadImage(sourceUrl, true);
     const attempts: Array<{ size: number; quality: number }> = [
-      { size: 72, quality: 0.6 },
       { size: 64, quality: 0.5 },
-      { size: 56, quality: 0.42 },
-      { size: 48, quality: 0.35 },
+      { size: 56, quality: 0.45 },
+      { size: 48, quality: 0.4 },
+      { size: 40, quality: 0.35 },
     ];
     for (const attempt of attempts) {
-      const candidate = renderTinyJpeg(img, attempt.size, attempt.quality);
-      if (candidate && candidate.length < MAX_AVATAR_BYTES && estimateDataUrlBytes(candidate) < MAX_AVATAR_BYTES) {
-        return candidate;
+      try {
+        const candidate = renderTinyJpeg(img, attempt.size, attempt.quality);
+        if (candidate && candidate.length < MAX_AVATAR_BYTES && estimateDataUrlBytes(candidate) < MAX_AVATAR_BYTES) {
+          return candidate;
+        }
+      } catch {
+        // Canvas tainted or JPEG conversion failed — fall through and register name without avatar
+        return '';
       }
     }
     return '';
@@ -176,54 +267,17 @@ function quickSig(deviceId: string, name: string, avatarId: string, avatar: stri
   return `${deviceId}|${name}|${avatarId}|${avatar.length}:${avatar.slice(-24)}`;
 }
 
-function readLastSyncMeta(): LastSyncMeta | null {
-  try {
-    const raw = safeStorage.getItem(LAST_SYNC_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<LastSyncMeta>;
-    if (typeof parsed.sig === 'string' && typeof parsed.ts === 'number') {
-      return { sig: parsed.sig, ts: parsed.ts };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function writeLastSyncMeta(meta: LastSyncMeta): void {
-  try {
-    safeStorage.setItem(LAST_SYNC_STORAGE_KEY, JSON.stringify(meta));
-  } catch {
-    // ignore storage quota failures
-  }
-}
-
-function extractUsersArray(payload: unknown): CloudLearnerEntry[] {
-  if (!payload || typeof payload !== 'object') return [];
-  const root = payload as Record<string, unknown>;
-  const record =
-    root.record && typeof root.record === 'object'
-      ? (root.record as Record<string, unknown>)
-      : root;
-  const rawUsers = Array.isArray(record.users) ? record.users : [];
-  const list: CloudLearnerEntry[] = [];
-  for (const item of rawUsers) {
-    const clean = sanitizeLearnerEntry(item);
-    if (clean) list.push(clean);
-  }
-  return list;
-}
-
 export async function fetchRegisteredLearners(): Promise<{
   ok: boolean;
   users: CloudLearnerEntry[];
+  httpStatus?: number;
   error?: string;
 }> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return {
       ok: false,
       users: [],
-      error: 'دستگاه در حال حاضر آفلاین است. برای بروزرسانی لیست، اتصال اینترنت را بررسی کنید.',
+      error: 'آفلاین: دستگاه به اینترنت متصل نیست.',
     };
   }
 
@@ -233,14 +287,15 @@ export async function fetchRegisteredLearners(): Promise<{
       cache: 'no-store',
       headers: {
         'X-Access-Key': LEARNER_REGISTRY_ACCESS_KEY,
-        'X-Bin-Meta': 'false',
       },
     });
     if (!res.ok) {
+      const detail = await readResponseErrorDetail(res);
       return {
         ok: false,
         users: [],
-        error: `دریافت لیست مهارت‌جویان با خطا مواجه شد (کد ${res.status}).`,
+        httpStatus: res.status,
+        error: `HTTP ${res.status}: ${detail}`,
       };
     }
     const data = await res.json();
@@ -249,50 +304,73 @@ export async function fetchRegisteredLearners(): Promise<{
       const tb = Date.parse(b.lastSeen) || 0;
       return tb - ta;
     });
-    return { ok: true, users };
-  } catch {
+    return { ok: true, users, httpStatus: res.status };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err || 'Network error');
     return {
       ok: false,
       users: [],
-      error: 'خطا در برقراری ارتباط با مخزن ابری مهارت‌جویان. لطفاً دوباره تلاش کنید.',
+      error: `خطای شبکه در GET: ${msg}`,
     };
   }
 }
 
 /**
- * Silently registers or updates ONLY the learner's deviceId, display name,
- * tiny compressed avatar (< 3 KB JPEG), optional preset avatarId, and lastSeen timestamp.
+ * Registers or updates ONLY the learner's deviceId, display name,
+ * tiny compressed avatar (max 64x64 JPEG q=0.5, strictly < 3 KB, or '' on error),
+ * optional preset avatarId, and lastSeen timestamp.
  * Strictly NEVER sends scores, progress, notes, exam attempts, PINs, or dashboard data.
  */
 export async function syncLearnerToCloudRegistry(
   profile: { name: string; avatarId?: string; avatarDataUrl?: string },
   options?: { force?: boolean }
-): Promise<void> {
-  if (typeof window === 'undefined') return;
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+): Promise<LearnerSyncStatus | null> {
+  if (typeof window === 'undefined') return null;
 
-  const cleanName = (profile.name || '').trim() || 'مهارت‌جو';
-  const deviceId = getOrCreateDeviceId();
-  const avatarId =
-    profile.avatarId && AVATAR_PRESETS.some((p) => p.id === profile.avatarId)
-      ? profile.avatarId
-      : undefined;
-
-  if (inFlightSync) {
-    return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const offlineStatus: LearnerSyncStatus = {
+      ok: false,
+      step: 'OFFLINE',
+      message: 'آفلاین: اینترنت دستگاه قطع است و ثبت ابری انجام نشد.',
+      at: new Date().toISOString(),
+    };
+    recordSyncStatus(offlineStatus);
+    return offlineStatus;
   }
 
-  const run = async (): Promise<void> => {
+  // If a sync is already running, queue the latest forced update so name/avatar edits are never lost
+  if (inFlightSync) {
+    if (options?.force) {
+      pendingForcedProfile = { profile: { ...profile }, force: true };
+    }
+    return inFlightSync;
+  }
+
+  const execute = async (
+    targetProfile: { name: string; avatarId?: string; avatarDataUrl?: string },
+    force: boolean
+  ): Promise<LearnerSyncStatus | null> => {
+    const cleanName = (targetProfile.name || '').trim() || 'مهارت‌جو';
+    const deviceId = getOrCreateDeviceId();
+    const avatarId =
+      targetProfile.avatarId && AVATAR_PRESETS.some((p) => p.id === targetProfile.avatarId)
+        ? targetProfile.avatarId
+        : undefined;
+
     try {
-      const compressedAvatar = await compressAvatarForCloud({
-        avatarDataUrl: profile.avatarDataUrl,
-        avatarId,
-      });
+      let compressedAvatar = '';
+      try {
+        compressedAvatar = await compressAvatarForCloud({
+          avatarDataUrl: targetProfile.avatarDataUrl,
+          avatarId,
+        });
+      } catch {
+        compressedAvatar = '';
+      }
 
       const sig = quickSig(deviceId, cleanName, avatarId || '', compressedAvatar);
-      const lastMeta = readLastSyncMeta();
-      if (!options?.force && lastMeta && lastMeta.sig === sig && Date.now() - lastMeta.ts < DEDUPE_WINDOW_MS) {
-        return;
+      if (!force && lastSessionSyncSig === sig) {
+        return getLastLearnerSyncStatus();
       }
 
       const getRes = await fetch(`${LEARNER_REGISTRY_LATEST_URL}?t=${Date.now()}`, {
@@ -300,10 +378,20 @@ export async function syncLearnerToCloudRegistry(
         cache: 'no-store',
         headers: {
           'X-Access-Key': LEARNER_REGISTRY_ACCESS_KEY,
-          'X-Bin-Meta': 'false',
         },
       });
-      if (!getRes.ok) return;
+      if (!getRes.ok) {
+        const detail = await readResponseErrorDetail(getRes);
+        const status: LearnerSyncStatus = {
+          ok: false,
+          step: 'GET',
+          httpStatus: getRes.status,
+          message: `خطای GET (کد ${getRes.status}): ${detail}`,
+          at: new Date().toISOString(),
+        };
+        recordSyncStatus(status);
+        return status;
+      }
 
       const currentData = await getRes.json().catch(() => ({}));
       const users = extractUsersArray(currentData);
@@ -319,7 +407,7 @@ export async function syncLearnerToCloudRegistry(
 
       const existingIdx = users.findIndex((u) => u.deviceId === deviceId);
       if (existingIdx >= 0) {
-        // Keep previous valid avatar only if compression failed offline/CORS and avatarId did not change
+        // Keep previous valid avatar only if compression failed and avatarId did not change
         if (!nextEntry.avatar && users[existingIdx].avatar && users[existingIdx].avatarId === nextEntry.avatarId) {
           nextEntry.avatar = users[existingIdx].avatar;
         }
@@ -341,16 +429,52 @@ export async function syncLearnerToCloudRegistry(
         body: JSON.stringify({ users: trimmedUsers }),
       });
 
-      if (putRes.ok) {
-        writeLastSyncMeta({ sig, ts: Date.now() });
+      if (!putRes.ok) {
+        const detail = await readResponseErrorDetail(putRes);
+        const status: LearnerSyncStatus = {
+          ok: false,
+          step: 'PUT',
+          httpStatus: putRes.status,
+          message: `خطای PUT (کد ${putRes.status}): ${detail}`,
+          at: new Date().toISOString(),
+        };
+        recordSyncStatus(status);
+        return status;
       }
-    } catch {
-      // Strictly silent in background — never interrupt UI or show errors to learners
+
+      lastSessionSyncSig = sig;
+      const okStatus: LearnerSyncStatus = {
+        ok: true,
+        step: 'PUT',
+        httpStatus: putRes.status,
+        message: compressedAvatar
+          ? 'نام و آواتار با موفقیت ثبت شد.'
+          : 'نام کاربر (بدون آواتار) با موفقیت ثبت شد.',
+        at: nowIso,
+      };
+      recordSyncStatus(okStatus);
+      return okStatus;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err || 'Network error');
+      const netStatus: LearnerSyncStatus = {
+        ok: false,
+        step: 'NETWORK',
+        message: `خطای شبکه در ثبت کاربر: ${msg}`,
+        at: new Date().toISOString(),
+      };
+      recordSyncStatus(netStatus);
+      return netStatus;
     }
   };
 
-  inFlightSync = run().finally(() => {
+  inFlightSync = execute(profile, Boolean(options?.force)).finally(async () => {
     inFlightSync = null;
+    if (pendingForcedProfile) {
+      const next = pendingForcedProfile;
+      pendingForcedProfile = null;
+      await syncLearnerToCloudRegistry(next.profile, { force: next.force });
+    }
   });
-  await inFlightSync;
+
+  return inFlightSync;
 }

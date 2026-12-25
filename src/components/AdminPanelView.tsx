@@ -33,7 +33,13 @@ import {
   publishCloudUpdateToJsonBin,
   publishRemoteHtmlUrlToJsonBin,
 } from '../services/cloudUpdate';
-import { CloudLearnerEntry, fetchRegisteredLearners } from '../services/learnerRegistry';
+import {
+  CloudLearnerEntry,
+  fetchRegisteredLearners,
+  getLastLearnerSyncStatus,
+  LearnerSyncStatus,
+  subscribeLearnerSyncStatus,
+} from '../services/learnerRegistry';
 import { downloadTextFile, downloadVaultFile, listAllVaultFiles, saveFileToVault } from '../services/fileVault';
 import { buildAndDownloadQuickJsonUpdate, buildAndDownloadUpdatedAppHtml } from '../services/htmlExporter';
 import {
@@ -284,17 +290,38 @@ export const AdminPanelView: React.FC = () => {
   const [cloudLearners, setCloudLearners] = useState<CloudLearnerEntry[]>([]);
   const [cloudLearnersLoading, setCloudLearnersLoading] = useState(false);
   const [cloudLearnersError, setCloudLearnersError] = useState('');
+  const [cloudLearnersStatusText, setCloudLearnersStatusText] = useState('');
+  const [cloudLearnersStatusTone, setCloudLearnersStatusTone] = useState<'idle' | 'ok' | 'error'>('idle');
+  const [lastAutoSyncStatus, setLastAutoSyncStatus] = useState<LearnerSyncStatus | null>(() =>
+    getLastLearnerSyncStatus()
+  );
   const [cloudLearnersLoaded, setCloudLearnersLoaded] = useState(false);
+
+  React.useEffect(() => {
+    return subscribeLearnerSyncStatus((status) => {
+      setLastAutoSyncStatus(status);
+    });
+  }, []);
 
   const loadCloudLearnersList = React.useCallback(async () => {
     setCloudLearnersLoading(true);
     setCloudLearnersError('');
+    setCloudLearnersStatusText('در حال دریافت لیست از مخزن دوم...');
+    setCloudLearnersStatusTone('idle');
     const res = await fetchRegisteredLearners();
     if (res.ok) {
       setCloudLearners(res.users);
+      setCloudLearnersStatusTone('ok');
+      setCloudLearnersStatusText(
+        `وضعیت GET: HTTP ${res.httpStatus || 200} · ${toPersianDigits(res.users.length)} مهارت‌جو دریافت شد.`
+      );
     } else {
-      setCloudLearnersError(res.error || 'دریافت لیست مهارت‌جویان ناموفق بود.');
+      const errText = res.error || 'دریافت لیست مهارت‌جویان ناموفق بود.';
+      setCloudLearnersError(errText);
+      setCloudLearnersStatusTone('error');
+      setCloudLearnersStatusText(`وضعیت GET ناموفق: ${errText}`);
     }
+    setLastAutoSyncStatus(getLastLearnerSyncStatus());
     setCloudLearnersLoaded(true);
     setCloudLearnersLoading(false);
   }, []);
@@ -1393,19 +1420,53 @@ export const AdminPanelView: React.FC = () => {
                   نمایش نام، تصویر آواتار فشرده‌شده و آخرین زمان ورود از مخزن ابری مجزا (بدون هیچ‌گونه اطلاعات نمره، پیشرفت یا داشبورد).
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => void loadCloudLearnersList()}
-                disabled={cloudLearnersLoading}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-900 transition hover:bg-sky-100 disabled:opacity-60 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200 dark:hover:bg-sky-900/50"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${cloudLearnersLoading ? 'animate-spin' : ''}`} />
-                <span>{cloudLearnersLoading ? 'در حال دریافت...' : '🔄 بروزرسانی لیست'}</span>
-              </button>
+              <div className="flex flex-col items-end gap-1">
+                <button
+                  type="button"
+                  onClick={() => void loadCloudLearnersList()}
+                  disabled={cloudLearnersLoading}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-900 transition hover:bg-sky-100 disabled:opacity-60 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200 dark:hover:bg-sky-900/50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${cloudLearnersLoading ? 'animate-spin' : ''}`} />
+                  <span>{cloudLearnersLoading ? 'در حال دریافت...' : '🔄 بروزرسانی لیست'}</span>
+                </button>
+                {cloudLearnersStatusText && (
+                  <p
+                    dir="auto"
+                    className={`max-w-md text-left text-[11px] font-medium leading-4 ${
+                      cloudLearnersStatusTone === 'error'
+                        ? 'text-rose-700 dark:text-rose-400'
+                        : cloudLearnersStatusTone === 'ok'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {cloudLearnersStatusText}
+                  </p>
+                )}
+                {lastAutoSyncStatus && !lastAutoSyncStatus.ok && (
+                  <p
+                    dir="auto"
+                    className="max-w-md text-left text-[11px] font-medium leading-4 text-rose-700 dark:text-rose-400"
+                  >
+                    وضعیت ثبت خودکار ({lastAutoSyncStatus.step}
+                    {lastAutoSyncStatus.httpStatus ? ` / HTTP ${lastAutoSyncStatus.httpStatus}` : ''}):{' '}
+                    {lastAutoSyncStatus.message}
+                  </p>
+                )}
+                {lastAutoSyncStatus && lastAutoSyncStatus.ok && (
+                  <p className="max-w-md text-left text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+                    آخرین ثبت خودکار: {lastAutoSyncStatus.message} ({formatPersianDateTime(lastAutoSyncStatus.at)})
+                  </p>
+                )}
+              </div>
             </div>
 
             {cloudLearnersError && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+              <div
+                dir="auto"
+                className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-900 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200"
+              >
                 {cloudLearnersError}
               </div>
             )}

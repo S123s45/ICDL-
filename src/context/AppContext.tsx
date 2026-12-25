@@ -267,17 +267,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, []);
 
-  // Silently register/update ONLY learner display name, tiny compressed avatar, and lastSeen in background
+  // Register/update ONLY learner display name, tiny compressed avatar, and lastSeen immediately when online
   useEffect(() => {
     if (!activeProfile) return;
-    const timer = window.setTimeout(() => {
+    const syncNow = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       void syncLearnerToCloudRegistry({
         name: activeProfile.name,
         avatarId: activeProfile.avatarId,
         avatarDataUrl: activeProfile.avatarDataUrl,
       });
-    }, 1500);
-    return () => window.clearTimeout(timer);
+    };
+    syncNow();
+    window.addEventListener('online', syncNow);
+    return () => {
+      window.removeEventListener('online', syncNow);
+    };
   }, [activeProfile?.id]);
 
   // Keep React content state synced whenever LocalStorage is updated by auto cloud sync
