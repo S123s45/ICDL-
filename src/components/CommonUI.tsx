@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Download, User, WifiOff, X } from 'lucide-react';
+import { CheckCircle2, Download, User, WifiOff } from 'lucide-react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { getFileFromVault, saveRemoteUrlToVault } from '../services/fileVault';
@@ -42,8 +42,7 @@ export const PageHeader: React.FC<{
 );
 
 export const PWAInstallButton: React.FC<{ variant?: 'compact' | 'full' }> = ({ variant = 'compact' }) => {
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
-  const [showGuide, setShowGuide] = useState(false);
+  const { isInstallable, isInstalled, install } = usePWAInstall();
 
   if (isInstalled) {
     if (variant === 'full') {
@@ -56,77 +55,23 @@ export const PWAInstallButton: React.FC<{ variant?: 'compact' | 'full' }> = ({ v
     return null;
   }
 
-  const handleClick = async () => {
-    if (isInstallable) {
-      await install();
-    } else {
-      setShowGuide(true);
-    }
-  };
+  if (!isInstallable) {
+    return null;
+  }
 
   return (
-    <>
-      <button
-        type="button"
-        onClick={handleClick}
-        className={
-          variant === 'full'
-            ? 'inline-flex items-center justify-center gap-2 rounded-lg bg-sky-700 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-sky-800 whitespace-nowrap shrink-0 dark:bg-sky-600 dark:hover:bg-sky-500'
-            : 'inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 transition hover:bg-slate-100 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800'
-        }
-      >
-        <Download className="h-4 w-4 shrink-0" />
-        <span>{isInstallable ? 'نصب برنامه روی دستگاه' : 'راهنمای نصب (موبایل و دسکتاپ)'}</span>
-      </button>
-
-      {showGuide && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between gap-4 border-b border-slate-200 pb-3 dark:border-slate-800">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                {isIOS ? 'نصب روی آیفون و آیپد (Safari)' : 'نصب برنامه روی اندروید و رایانه'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowGuide(false)}
-                aria-label="بستن راهنما"
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-4 space-y-3 text-sm leading-7 text-slate-700 dark:text-slate-300">
-              {isIOS ? (
-                <ol className="list-decimal space-y-2 pr-5">
-                  <li>در نوار پایین مرورگر Safari دکمه اشتراک‌گذاری (Share) را لمس کنید.</li>
-                  <li>به پایین پیمایش کرده و گزینه «Add to Home Screen» را انتخاب نمایید.</li>
-                  <li>دکمه Add را بزنید تا آیکون آکادمی هوشمند ICDL روی صفحه اصلی قرار گیرد.</li>
-                </ol>
-              ) : (
-                <>
-                  <p className="font-semibold text-slate-900 dark:text-white">در گوشی اندروید (مرورگر Chrome):</p>
-                  <ol className="list-decimal space-y-1.5 pr-5">
-                    <li>منوی سه‌نقطه بالای مرورگر Chrome را لمس کنید.</li>
-                    <li>گزینه «نصب برنامه (Install app)» یا «افزودن به صفحه اصلی» را بزنید.</li>
-                  </ol>
-                  <p className="pt-2 font-semibold text-slate-900 dark:text-white">در رایانه (Windows / macOS):</p>
-                  <p>
-                    در نوار نشانی مرورگر Chrome یا Edge، روی آیکون نصب (کنار ستاره نشانک) کلیک کرده و «Install» را بزنید تا به شکل نرم‌افزار مستقل روی دسکتاپ باز شود.
-                  </p>
-                </>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowGuide(false)}
-              className="mt-5 w-full rounded-lg bg-slate-900 py-2.5 text-sm font-medium text-white hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500"
-            >
-              متوجه شدم
-            </button>
-          </div>
-        </div>
-      )}
-    </>
+    <button
+      type="button"
+      onClick={() => void install()}
+      className={
+        variant === 'full'
+          ? 'inline-flex items-center justify-center gap-2 rounded-lg bg-sky-700 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-sky-800 whitespace-nowrap shrink-0 dark:bg-sky-600 dark:hover:bg-sky-500'
+          : 'inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 transition hover:bg-slate-100 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800'
+      }
+    >
+      <Download className="h-4 w-4 shrink-0" />
+      <span>نصب برنامه روی دستگاه</span>
+    </button>
   );
 };
 

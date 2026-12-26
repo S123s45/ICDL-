@@ -29,7 +29,7 @@ import {
 import { AdminPanelView } from './components/AdminPanelView';
 import { AnswerKeysView, FinalExamView } from './components/AnswerKeysAndFinalExam';
 import { BookmarksAndNotesView } from './components/BookmarksAndNotesView';
-import { DiceBearAvatar, OfflineBanner, PWAInstallButton } from './components/CommonUI';
+import { DiceBearAvatar, OfflineBanner } from './components/CommonUI';
 import { DashboardView, ModulesView } from './components/DashboardAndModules';
 import { FeedbackView } from './components/FeedbackView';
 import { LessonsView } from './components/LessonsView';
@@ -559,9 +559,6 @@ const AppShell: React.FC = () => {
               <LogOut className="h-3.5 w-3.5" />
               <span>تغییر پروفایل</span>
             </button>
-          </div>
-          <div className="px-1">
-            <PWAInstallButton variant="compact" />
           </div>
         </div>
       </div>
