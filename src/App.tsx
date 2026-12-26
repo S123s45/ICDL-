@@ -200,6 +200,8 @@ const AppShell: React.FC = () => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+  const [appExited, setAppExited] = useState(false);
   const [ownerPassInput, setOwnerPassInput] = useState('');
   const [ownerPassError, setOwnerPassError] = useState('');
   const headerTapTimestampsRef = useRef<number[]>([]);
@@ -547,10 +549,52 @@ const AppShell: React.FC = () => {
           <div className="px-1">
             <PWAInstallButton variant="compact" />
           </div>
+          <div className="px-1 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerOpen(false);
+                setExitConfirmOpen(true);
+              }}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-100 dark:border-rose-800/80 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/70"
+            >
+              <span>🚪 خروج از برنامه</span>
+            </button>
+          </div>
         </div>
       </div>
     );
   };
+
+  if (appExited) {
+    return (
+      <div
+        dir="rtl"
+        className="flex min-h-screen items-center justify-center bg-slate-50 p-6 text-slate-900 dark:bg-slate-950 dark:text-slate-100"
+      >
+        <div className="w-full max-w-sm space-y-5 rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-lg dark:border-slate-800 dark:bg-slate-900">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-sky-50 text-3xl dark:bg-sky-950/50">
+            👋
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-lg font-extrabold text-slate-900 dark:text-white">
+              با آرزوی موفقیت در یادگیری ICDL
+            </h1>
+            <p className="text-xs leading-6 text-slate-600 dark:text-slate-400">
+              خروج با موفقیت انجام شد و تمامی پیشرفت‌ها و سوابق شما روی دستگاه محفوظ است. اکنون می‌توانید پنجره یا برنامه را ببندید.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAppExited(false)}
+            className="inline-flex w-full items-center justify-center rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500"
+          >
+            بازگشت به برنامه
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
@@ -705,6 +749,45 @@ const AppShell: React.FC = () => {
       )}
 
       {ownerAuthModal}
+      {exitConfirmOpen && (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-100 text-xl dark:bg-rose-950/60">
+              🚪
+            </div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              آیا قصد خروج از برنامه را دارید؟
+            </h2>
+            <p className="text-xs leading-6 text-slate-500 dark:text-slate-400">
+              نگران نباشید؛ تمام پیشرفت دروس و نتایج آزمون‌های شما ذخیره شده است.
+            </p>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setExitConfirmOpen(false)}
+                className="flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExitConfirmOpen(false);
+                  try {
+                    window.close();
+                  } catch {
+                    // ignore WebView close restriction
+                  }
+                  setAppExited(true);
+                }}
+                className="flex-1 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-700"
+              >
+                بله، خروج
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <OfflineBanner />
     </div>
   );

@@ -10,12 +10,15 @@ export const LEARNER_REGISTRY_ACCESS_KEY =
 const DEVICE_ID_STORAGE_KEY = 'icdl_device_id_v1';
 const LAST_SYNC_STATUS_KEY = 'icdl_learner_registry_last_status_v1';
 const LAST_REAL_NAME_STORAGE_KEY = 'icdl_last_real_learner_name_v1';
+const LAST_VISIT_DATE_STORAGE_KEY = 'icdl_last_visit_date_v1';
 const PROFILES_STORAGE_KEY = 'icdl_family_v1_profiles';
 const ACTIVE_PROFILE_STORAGE_KEY = 'icdl_family_v1_active_profile';
 const DEFAULT_PLACEHOLDER_NAME = 'مهارت‌جو';
 
 // Target 72x72 JPEG q=0.6 (~1.5-2.8 KB binary); step down quality only if an unusually detailed photo is too large
 const MAX_AVATAR_BINARY_BYTES = 4500;
+
+let countedVisitThisSession = false;
 
 /**
  * Strictly minimal entry stored in JSONBin v3:
@@ -236,19 +239,54 @@ function deduplicateUsersByDevice(list: CloudLearnerEntry[]): CloudLearnerEntry[
   return Array.from(map.values()).sort((a, b) => (Date.parse(b.lastSeen) || 0) - (Date.parse(a.lastSeen) || 0));
 }
 
-function extractUsersArray(data: unknown): CloudLearnerEntry[] {
+function getTodayDateKey(): string {
+  try {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function shouldIncrementVisitToday(): boolean {
+  if (countedVisitThisSession) return false;
+  try {
+    const last = safeStorage.getItem(LAST_VISIT_DATE_STORAGE_KEY);
+    return last !== getTodayDateKey();
+  } catch {
+    return true;
+  }
+}
+
+function markVisitCountedToday(): void {
+  countedVisitThisSession = true;
+  try {
+    safeStorage.setItem(LAST_VISIT_DATE_STORAGE_KEY, getTodayDateKey());
+  } catch {
+    // ignore storage quota failures
+  }
+}
+
+function extractRegistryPayload(data: unknown): { users: CloudLearnerEntry[]; totalVisits: number } {
   const root =
     data && typeof data === 'object'
-      ? (data as { record?: { users?: unknown }; users?: unknown })
+      ? (data as { record?: { users?: unknown; totalVisits?: unknown }; users?: unknown; totalVisits?: unknown })
       : null;
   const rawUsers = root?.record?.users || root?.users || [];
-  if (!Array.isArray(rawUsers)) return [];
   const list: CloudLearnerEntry[] = [];
-  for (const item of rawUsers) {
-    const clean = sanitizeLearnerEntry(item);
-    if (clean) list.push(clean);
+  if (Array.isArray(rawUsers)) {
+    for (const item of rawUsers) {
+      const clean = sanitizeLearnerEntry(item);
+      if (clean) list.push(clean);
+    }
   }
-  return deduplicateUsersByDevice(list);
+  const users = deduplicateUsersByDevice(list);
+  const rawVisits = Number(root?.record?.totalVisits ?? root?.totalVisits ?? 0);
+  const totalVisits = Number.isFinite(rawVisits) && rawVisits >= users.length ? Math.floor(rawVisits) : users.length;
+  return { users, totalVisits };
 }
 
 async function readResponseErrorDetail(res: Response): Promise<string> {
@@ -272,9 +310,100 @@ async function readResponseErrorDetail(res: Response): Promise<string> {
   }
 }
 
-function loadImage(src: string, crossOriginAnonymous: boolean): Promise<HTMLImageElement> {
+function isSvgSource(src: string): boolean {
+  const lower = src.toLowerCase();
+  return (
+    lower.startsWith('data:image/svg+xml') ||
+    lower.includes('.svg') ||
+    lower.includes('api.dicebear.com/')
+  );
+}
+
+function normalizeSvgDimensions(svgText: string, size: number): string {
+  const match = svgText.match(/<svg\b[^>]*>/i);
+  if (!match) return svgText;
+  let openTag = match[0];
+
+  // Ensure explicit pixel width/height attributes so canvas draws the entire SVG uniformly (never a tiny corner)
+  if (/\bwidth\s*=/i.test(openTag)) {
+    openTag = openTag.replace(/\bwidth\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i, `width="${size}"`);
+  } else {
+    openTag = openTag.replace(/<svg\b/i, `<svg width="${size}"`);
+  }
+  if (/\bheight\s*=/i.test(openTag)) {
+    openTag = openTag.replace(/\bheight\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i, `height="${size}"`);
+  } else {
+    openTag = openTag.replace(/<svg\b/i, `<svg height="${size}"`);
+  }
+  if (!/\bpreserveAspectRatio\s*=/i.test(openTag)) {
+    openTag = openTag.replace(/<svg\b/i, '<svg preserveAspectRatio="xMidYMid meet"');
+  }
+
+  return svgText.replace(match[0], openTag);
+}
+
+function utf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function decodeSvgDataUrl(dataUrl: string): string | null {
+  try {
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx === -1) return null;
+    const header = dataUrl.slice(0, commaIdx).toLowerCase();
+    const body = dataUrl.slice(commaIdx + 1);
+    if (header.includes(';base64')) {
+      const binary = atob(body);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return new TextDecoder('utf-8').decode(bytes);
+    }
+    return decodeURIComponent(body);
+  } catch {
+    return null;
+  }
+}
+
+async function prepareSvgSourceWithExplicitSize(src: string, size: number): Promise<string> {
+  if (src.toLowerCase().startsWith('data:image/svg+xml')) {
+    const decoded = decodeSvgDataUrl(src);
+    if (decoded && decoded.includes('<svg')) {
+      const fixed = normalizeSvgDimensions(decoded, size);
+      return `data:image/svg+xml;base64,${utf8ToBase64(fixed)}`;
+    }
+    return src;
+  }
+  if (src.startsWith('https://')) {
+    try {
+      const res = await fetch(src, { mode: 'cors', cache: 'force-cache' });
+      if (res.ok) {
+        const svgText = await res.text();
+        if (svgText.includes('<svg')) {
+          const fixed = normalizeSvgDimensions(svgText, size);
+          return `data:image/svg+xml;base64,${utf8ToBase64(fixed)}`;
+        }
+      }
+    } catch {
+      // Fallback to direct URL if fetch is blocked
+    }
+  }
+  return src;
+}
+
+function loadImage(src: string, crossOriginAnonymous: boolean, explicitSize?: number): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
-    const img = new Image();
+    const img = explicitSize ? new Image(explicitSize, explicitSize) : new Image();
+    if (explicitSize) {
+      img.width = explicitSize;
+      img.height = explicitSize;
+    }
     if (crossOriginAnonymous && !src.startsWith('data:')) {
       img.crossOrigin = 'anonymous';
     }
@@ -293,7 +422,7 @@ function loadImage(src: string, crossOriginAnonymous: boolean): Promise<HTMLImag
   });
 }
 
-function renderCenterCroppedJpeg(img: HTMLImageElement, size: number, quality: number): string {
+function renderAvatarToJpeg(img: HTMLImageElement, size: number, quality: number, isSvg: boolean): string {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -304,19 +433,25 @@ function renderCenterCroppedJpeg(img: HTMLImageElement, size: number, quality: n
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, size, size);
 
-  const nw = img.naturalWidth || img.width || size;
-  const nh = img.naturalHeight || img.height || size;
-  const minSide = Math.max(1, Math.min(nw, nh));
-  const sx = Math.floor((nw - minSide) / 2);
-  const sy = Math.floor((nh - minSide) / 2);
-  ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+  if (isSvg) {
+    // Draw the complete SVG filling the full 72x72 canvas — never slice a corner
+    ctx.drawImage(img, 0, 0, size, size);
+  } else {
+    const nw = img.naturalWidth || img.width || size;
+    const nh = img.naturalHeight || img.height || size;
+    const minSide = Math.max(1, Math.min(nw, nh));
+    const sx = Math.floor((nw - minSide) / 2);
+    const sy = Math.floor((nh - minSide) / 2);
+    ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+  }
 
   const out = canvas.toDataURL('image/jpeg', quality);
   return out.startsWith('data:image/jpeg;base64,') ? out : '';
 }
 
 /**
- * Waits for img.onload, performs square center-crop using naturalWidth/naturalHeight,
+ * Waits for img.onload, ensures explicit width/height for SVG sources (drawing the full SVG cleanly),
+ * performs square center-crop for raster images using naturalWidth/naturalHeight,
  * and exports a 72x72 JPEG with quality 0.6. Returns '' cleanly if loading/CORS/canvas fails
  * so the learner's real name is ALWAYS registered without crashing.
  */
@@ -338,8 +473,10 @@ export async function compressAvatarForCloud(input: {
 
   if (!sourceUrl) return '';
 
+  const svg = isSvgSource(sourceUrl);
   try {
-    const img = await loadImage(sourceUrl, true);
+    const preparedUrl = svg ? await prepareSvgSourceWithExplicitSize(sourceUrl, 72) : sourceUrl;
+    const img = await loadImage(preparedUrl, true, svg ? 72 : undefined);
     const attempts: Array<{ size: number; quality: number }> = [
       { size: 72, quality: 0.6 },
       { size: 72, quality: 0.5 },
@@ -348,7 +485,7 @@ export async function compressAvatarForCloud(input: {
     let lastValid = '';
     for (const attempt of attempts) {
       try {
-        const candidate = renderCenterCroppedJpeg(img, attempt.size, attempt.quality);
+        const candidate = renderAvatarToJpeg(img, attempt.size, attempt.quality, svg);
         if (!candidate) continue;
         lastValid = candidate;
         if (estimateDataUrlBytes(candidate) <= MAX_AVATAR_BINARY_BYTES) {
@@ -372,6 +509,7 @@ function quickSig(deviceId: string, name: string, avatar: string): string {
 export async function fetchRegisteredLearners(): Promise<{
   ok: boolean;
   users: CloudLearnerEntry[];
+  totalVisits: number;
   httpStatus?: number;
   error?: string;
 }> {
@@ -379,6 +517,7 @@ export async function fetchRegisteredLearners(): Promise<{
     return {
       ok: false,
       users: [],
+      totalVisits: 0,
       error: 'آفلاین: دستگاه به اینترنت متصل نیست.',
     };
   }
@@ -396,18 +535,20 @@ export async function fetchRegisteredLearners(): Promise<{
       return {
         ok: false,
         users: [],
+        totalVisits: 0,
         httpStatus: res.status,
         error: `HTTP ${res.status}: ${detail}`,
       };
     }
     const data = await res.json();
-    const users = extractUsersArray(data);
-    return { ok: true, users, httpStatus: res.status };
+    const { users, totalVisits } = extractRegistryPayload(data);
+    return { ok: true, users, totalVisits, httpStatus: res.status };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err || 'Network error');
     return {
       ok: false,
       users: [],
+      totalVisits: 0,
       error: `خطای شبکه در GET: ${msg}`,
     };
   }
@@ -485,8 +626,9 @@ export async function syncLearnerToCloudRegistry(
         compressedAvatar = '';
       }
 
+      const shouldCountVisit = shouldIncrementVisitToday();
       const sig = quickSig(deviceId, resolvedName, compressedAvatar);
-      if (!force && lastSessionSyncSig === sig) {
+      if (!force && !shouldCountVisit && lastSessionSyncSig === sig) {
         return getLastLearnerSyncStatus();
       }
 
@@ -511,7 +653,7 @@ export async function syncLearnerToCloudRegistry(
       }
 
       const currentData = await getRes.json().catch(() => ({}));
-      const users = extractUsersArray(currentData);
+      const { users, totalVisits } = extractRegistryPayload(currentData);
 
       const nowIso = new Date().toISOString();
       const incomingEntry: CloudLearnerEntry = {
@@ -533,15 +675,19 @@ export async function syncLearnerToCloudRegistry(
 
       // Final merge/deduplicate guarantee so every deviceId has strictly ONE card in { users }
       const mergedUsers = deduplicateUsersByDevice(users).slice(0, 500);
+      const nextTotalVisits = Math.max(
+        mergedUsers.length,
+        totalVisits + (shouldCountVisit ? 1 : 0)
+      );
 
-      // Strictly minimal payload: { users: [{ deviceId, name, avatar, lastSeen }] }
+      // Strictly minimal payload: { users: [{ deviceId, name, avatar, lastSeen }], totalVisits }
       const putRes = await fetch(LEARNER_REGISTRY_URL, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
           'X-Access-Key': LEARNER_REGISTRY_ACCESS_KEY,
         },
-        body: JSON.stringify({ users: mergedUsers }),
+        body: JSON.stringify({ users: mergedUsers, totalVisits: nextTotalVisits }),
       });
 
       if (!putRes.ok) {
@@ -557,6 +703,9 @@ export async function syncLearnerToCloudRegistry(
         return status;
       }
 
+      if (shouldCountVisit) {
+        markVisitCountedToday();
+      }
       lastSessionSyncSig = sig;
       const savedMe = mergedUsers.find((u) => u.deviceId === deviceId) || incomingEntry;
       const okStatus: LearnerSyncStatus = {

@@ -132,7 +132,7 @@ const CloudLearnerAvatar: React.FC<{ name: string; avatar: string }> = ({ name, 
         src={avatar}
         alt={name}
         onError={() => setImgFailed(true)}
-        className="w-12 h-12 shrink-0 rounded-full object-cover border border-slate-300 dark:border-slate-700"
+        className="w-12 h-12 shrink-0 rounded-full object-cover object-center border border-slate-300 dark:border-slate-700"
       />
     );
   }
@@ -314,6 +314,7 @@ export const AdminPanelView: React.FC = () => {
   } | null>(null);
   const [vaultFilesCount, setVaultFilesCount] = useState<number | null>(null);
   const [cloudLearners, setCloudLearners] = useState<CloudLearnerEntry[]>([]);
+  const [cloudTotalVisits, setCloudTotalVisits] = useState(0);
   const [cloudLearnersLoading, setCloudLearnersLoading] = useState(false);
   const [cloudLearnersError, setCloudLearnersError] = useState('');
   const [cloudLearnersStatusText, setCloudLearnersStatusText] = useState('');
@@ -337,9 +338,10 @@ export const AdminPanelView: React.FC = () => {
     const res = await fetchRegisteredLearners();
     if (res.ok) {
       setCloudLearners(res.users);
+      setCloudTotalVisits(res.totalVisits);
       setCloudLearnersStatusTone('ok');
       setCloudLearnersStatusText(
-        `وضعیت GET: HTTP ${res.httpStatus || 200} · ${toPersianDigits(res.users.length)} مهارت‌جو دریافت شد.`
+        `وضعیت GET: HTTP ${res.httpStatus || 200} · ${toPersianDigits(res.users.length)} کاربر یکتا · ${toPersianDigits(res.totalVisits)} بازدید کل.`
       );
     } else {
       const errText = res.error || 'دریافت لیست مهارت‌جویان ناموفق بود.';
@@ -1485,6 +1487,25 @@ export const AdminPanelView: React.FC = () => {
                     آخرین ثبت خودکار: {lastAutoSyncStatus.message} ({formatPersianDateTime(lastAutoSyncStatus.at)})
                   </p>
                 )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-3 dark:border-sky-900/60 dark:bg-sky-950/30">
+                <div className="text-xs font-medium text-sky-800 dark:text-sky-300">
+                  تعداد کل افراد (کاربران یکتا)
+                </div>
+                <div className="mt-1 text-2xl font-extrabold text-sky-950 dark:text-white">
+                  {toPersianDigits(cloudLearners.length)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 dark:border-emerald-900/60 dark:bg-emerald-950/30">
+                <div className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                  تعداد کل بازدیدها
+                </div>
+                <div className="mt-1 text-2xl font-extrabold text-emerald-950 dark:text-white">
+                  {toPersianDigits(cloudTotalVisits)}
+                </div>
               </div>
             </div>
 
