@@ -17,7 +17,7 @@ import {
 import { toPersianDigits } from '../../utils/assets';
 import { SimSnapshot } from './types';
 
-type RibbonTab = 'file' | 'home' | 'insert' | 'layout' | 'review';
+type RibbonTab = 'file' | 'home' | 'insert' | 'layout' | 'references' | 'review' | 'view';
 
 export const WordSim: React.FC<{ onSnapshot: (snap: SimSnapshot) => void }> = ({ onSnapshot }) => {
   const [ribbon, setRibbon] = useState<RibbonTab>('home');
@@ -53,6 +53,25 @@ export const WordSim: React.FC<{ onSnapshot: (snap: SimSnapshot) => void }> = ({
   const [actions, setActions] = useState<string[]>([]);
 
   const logAction = (t: string) => setActions((p) => (p.includes(t) ? p : [...p, t]));
+
+  useEffect(() => {
+    const onShortcut = (ev: Event) => {
+      const s = (ev as CustomEvent<{ shortcut?: string }>).detail?.shortcut;
+      if (s === 'Ctrl+B') {
+        setIsBold((v) => !v);
+        setBoldItalicUnderlineUsed(true);
+        logAction('bold');
+      } else if (s === 'Ctrl+S') {
+        setStatusMsg('✅ سند با میانبر Ctrl+S ذخیره شد (Document1.docx).');
+        logAction('saved');
+      } else if (s === 'F12') {
+        setStatusMsg('💾 پنجره ذخیره با نام (Save As — F12) اجرا شد.');
+        logAction('saved');
+      }
+    };
+    window.addEventListener('icdl-sim-shortcut', onShortcut);
+    return () => window.removeEventListener('icdl-sim-shortcut', onShortcut);
+  }, []);
 
   useEffect(() => {
     onSnapshot({
@@ -115,7 +134,9 @@ export const WordSim: React.FC<{ onSnapshot: (snap: SimSnapshot) => void }> = ({
             { id: 'home', label: 'Home' },
             { id: 'insert', label: 'Insert' },
             { id: 'layout', label: 'Layout' },
+            { id: 'references', label: 'References' },
             { id: 'review', label: 'Review' },
+            { id: 'view', label: 'View' },
           ] as { id: RibbonTab; label: string }[]
         ).map((t) => (
           <button
@@ -373,6 +394,32 @@ export const WordSim: React.FC<{ onSnapshot: (snap: SimSnapshot) => void }> = ({
           </div>
         )}
 
+        {ribbon === 'references' && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setBodyText((t) => `فهرست مطالب:\n۱. مقدمه\n۲. گزارش اصلی\n\n${t}`);
+                setTextEdited(true);
+                setStatusMsg('فهرست مطالب (Table of Contents) درج شد.');
+              }}
+              className="rounded border border-slate-300 bg-white px-2.5 py-1 font-semibold dark:border-slate-700 dark:bg-slate-950"
+            >
+              Table of Contents
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBodyText((t) => `${t}\n[پاورقی ۱: منبع استاندارد ICDL]`);
+                setTextEdited(true);
+              }}
+              className="rounded border border-slate-300 bg-white px-2.5 py-1 font-semibold dark:border-slate-700 dark:bg-slate-950"
+            >
+              Insert Footnote
+            </button>
+          </div>
+        )}
+
         {ribbon === 'review' && (
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -399,6 +446,14 @@ export const WordSim: React.FC<{ onSnapshot: (snap: SimSnapshot) => void }> = ({
               <MessageSquare className="h-3.5 w-3.5" />
               <span>New Comment</span>
             </button>
+          </div>
+        )}
+
+        {ribbon === 'view' && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded bg-white px-2.5 py-1 font-semibold border border-slate-300 dark:border-slate-700 dark:bg-slate-950">Print Layout ✓</span>
+            <span className="rounded bg-white px-2.5 py-1 font-semibold border border-slate-300 dark:border-slate-700 dark:bg-slate-950">Ruler ✓</span>
+            <span className="rounded bg-white px-2.5 py-1 font-semibold border border-slate-300 dark:border-slate-700 dark:bg-slate-950">Zoom: 100%</span>
           </div>
         )}
       </div>

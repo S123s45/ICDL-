@@ -52,6 +52,21 @@ export const PowerPointSim: React.FC<{ onSnapshot: (snap: SimSnapshot) => void }
   const logAction = (t: string) => setActions((p) => (p.includes(t) ? p : [...p, t]));
 
   useEffect(() => {
+    const onShortcut = (ev: Event) => {
+      const s = (ev as CustomEvent<{ shortcut?: string }>).detail?.shortcut;
+      if (s === 'F5') {
+        setShowMode(true);
+        setSlideShowStarted(true);
+        logAction('slideshow');
+      } else if (s === 'Esc') {
+        setShowMode(false);
+      }
+    };
+    window.addEventListener('icdl-sim-shortcut', onShortcut);
+    return () => window.removeEventListener('icdl-sim-shortcut', onShortcut);
+  }, []);
+
+  useEffect(() => {
     onSnapshot({
       moduleId: 'presentation',
       actions,

@@ -5,7 +5,7 @@ import { SimSnapshot } from './types';
 
 type ExcelTab = 'file' | 'home' | 'insert' | 'formulas' | 'data';
 
-const COLS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
+const COLS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'];
 const ROW_COUNT = 20;
 
 function colToIdx(col: string): number {
@@ -13,7 +13,7 @@ function colToIdx(col: string): number {
 }
 
 function parseRef(ref: string): { c: number; r: number } | null {
-  const m = ref.trim().toUpperCase().match(/^([A-J])(\d{1,2})$/);
+  const m = ref.trim().toUpperCase().match(/^([A-L])(\d{1,2})$/);
   if (!m) return null;
   const r = Number(m[2]);
   if (r < 1 || r > ROW_COUNT) return null;
@@ -79,7 +79,7 @@ function evalCellFormula(addr: string, cells: Record<string, string>, visited = 
 
   const getNum = (token: string): number => {
     const t = token.trim();
-    if (/^[A-J]\d{1,2}$/i.test(t)) {
+    if (/^[A-L]\d{1,2}$/i.test(t)) {
       const v = evalCellFormula(t.toUpperCase(), cells, new Set(visited));
       const n = Number(v.replace(/,/g, ''));
       return Number.isFinite(n) ? n : 0;
@@ -98,7 +98,7 @@ function evalCellFormula(addr: string, cells: Record<string, string>, visited = 
           const n = Number(v.replace(/,/g, ''));
           if (v !== '' && Number.isFinite(n)) out.push(n);
         }
-      } else if (/^[A-J]\d{1,2}$/i.test(trimmed)) {
+      } else if (/^[A-L]\d{1,2}$/i.test(trimmed)) {
         const v = evalCellFormula(trimmed.toUpperCase(), cells, new Set(visited)).trim();
         const n = Number(v.replace(/,/g, ''));
         if (v !== '' && Number.isFinite(n)) out.push(n);
@@ -139,7 +139,7 @@ function evalCellFormula(addr: string, cells: Record<string, string>, visited = 
     return '#VALUE!';
   }
 
-  const arithReplaced = expr.replace(/\b([A-J]\d{1,2})\b/gi, (_, r) => String(getNum(r)));
+  const arithReplaced = expr.replace(/\b([A-L]\d{1,2})\b/gi, (_, r) => String(getNum(r)));
   if (/^[\d.\s+\-*/()]+$/.test(arithReplaced)) {
     try {
       const val = safeArithmetic(arithReplaced);
@@ -172,7 +172,18 @@ const INITIAL_CELLS: Record<string, string> = {
 
 export const ExcelSim: React.FC<{ onSnapshot: (snap: SimSnapshot) => void }> = ({ onSnapshot }) => {
   const [ribbon, setRibbon] = useState<ExcelTab>('home');
-  const [cells, setCells] = useState<Record<string, string>>(INITIAL_CELLS);
+  const [activeSheet, setActiveSheet] = useState<'Sheet1' | 'Sheet2'>('Sheet1');
+  const [sheets, setSheets] = useState<Record<'Sheet1' | 'Sheet2', Record<string, string>>>({
+    Sheet1: INITIAL_CELLS,
+    Sheet2: { A1: 'گزارش دوم', B1: 'مقدار', A2: 'مورد ۱', B2: '120', A3: 'مورد ۲', B3: '340' },
+  });
+  const cells = sheets[activeSheet];
+  const setCells = (updater: Record<string, string> | ((prev: Record<string, string>) => Record<string, string>)) => {
+    setSheets((prev) => ({
+      ...prev,
+      [activeSheet]: typeof updater === 'function' ? updater(prev[activeSheet]) : updater,
+    }));
+  };
   const [selected, setSelected] = useState<string>('D2');
   const [boldCells, setBoldCells] = useState<Set<string>>(new Set(['A1', 'B1', 'C1', 'D1']));
   const [fillCells, setFillCells] = useState<Set<string>>(new Set(['A1', 'B1', 'C1', 'D1']));
@@ -493,10 +504,27 @@ export const ExcelSim: React.FC<{ onSnapshot: (snap: SimSnapshot) => void }> = (
         </div>
       )}
 
-      {/* Sheet Status Bar */}
-      <div className="flex items-center justify-between border-t border-slate-300 bg-[#217346] px-3 py-1 text-[10px] text-emerald-100">
-        <span>{statusMsg}</span>
-        <span className="font-mono-code">A1:J20 · Formulas: {formulaInfo.count}</span>
+      {/* Sheet Tabs + Status Bar */}
+      <div className="flex items-center justify-between border-t border-slate-300 bg-[#217346] px-2 py-0.5 text-[10px] text-emerald-100">
+        <div dir="ltr" className="flex items-center gap-1">
+          {(['Sheet1', 'Sheet2'] as const).map((sh) => (
+            <button
+              key={sh}
+              type="button"
+              onClick={() => {
+                setActiveSheet(sh);
+                setStatusMsg(`Ready · Book1.xlsx (${sh})`);
+              }}
+              className={`rounded-t px-2.5 py-0.5 font-bold transition ${
+                activeSheet === sh ? 'bg-white text-[#217346]' : 'bg-white/15 text-white hover:bg-white/25'
+              }`}
+            >
+              {sh}
+            </button>
+          ))}
+          <span className="mr-2 hidden sm:inline">{statusMsg}</span>
+        </div>
+        <span className="font-mono-code">A1:L20 · Formulas: {formulaInfo.count}</span>
       </div>
     </div>
   );

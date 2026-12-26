@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   Globe,
   History,
@@ -7,6 +8,7 @@ import {
   Mail,
   Paperclip,
   Reply,
+  RotateCw,
   Search,
   Send,
   Star,
@@ -29,13 +31,14 @@ interface EmailItem {
 export const InternetEmailSim: React.FC<{ onSnapshot: (snap: SimSnapshot) => void }> = ({ onSnapshot }) => {
   const [tab, setTab] = useState<'browser' | 'email'>('browser');
 
-  // Browser state
-  const [urlInput, setUrlInput] = useState('https://academy.icdl.local');
-  const [currentUrl, setCurrentUrl] = useState('https://academy.icdl.local');
+  // Chrome browser state
+  const [historyStack, setHistoryStack] = useState<string[]>(['https://www.google.com']);
+  const [historyIdx, setHistoryIdx] = useState(0);
+  const currentUrl = historyStack[historyIdx] || 'https://www.google.com';
+  const [urlInput, setUrlInput] = useState('https://www.google.com');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<string[]>([]);
-  const [bookmarks, setBookmarks] = useState<string[]>(['https://academy.icdl.local']);
-  const [historyList, setHistoryList] = useState<string[]>(['https://academy.icdl.local']);
+  const [bookmarks, setBookmarks] = useState<string[]>(['https://www.google.com', 'https://academy.icdl.local']);
   const [showHistory, setShowHistory] = useState(false);
 
   // Email state
@@ -74,6 +77,18 @@ export const InternetEmailSim: React.FC<{ onSnapshot: (snap: SimSnapshot) => voi
   const logAction = (tag: string) => setActions((p) => (p.includes(tag) ? p : [...p, tag]));
 
   useEffect(() => {
+    const onShortcut = (ev: Event) => {
+      const s = (ev as CustomEvent<{ shortcut?: string }>).detail?.shortcut;
+      if (s === 'F5' && tab === 'browser') {
+        setShowHistory(false);
+        logAction('refreshed');
+      }
+    };
+    window.addEventListener('icdl-sim-shortcut', onShortcut);
+    return () => window.removeEventListener('icdl-sim-shortcut', onShortcut);
+  }, [tab]);
+
+  useEffect(() => {
     onSnapshot({
       moduleId: 'online-essentials',
       actions,
@@ -88,26 +103,15 @@ export const InternetEmailSim: React.FC<{ onSnapshot: (snap: SimSnapshot) => voi
         emailReplied,
       },
     });
-  }, [
-    actions,
-    navigatedUrl,
-    bookmarkAdded,
-    historyViewed,
-    webSearched,
-    emailSent,
-    emailCcOrBccUsed,
-    emailAttachmentAdded,
-    emailReplied,
-    onSnapshot,
-  ]);
+  }, [actions, navigatedUrl, bookmarkAdded, historyViewed, webSearched, emailSent, emailCcOrBccUsed, emailAttachmentAdded, emailReplied, onSnapshot]);
 
-  const handleNavigate = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = urlInput.trim() || 'https://example.com';
+  const navigateTo = (raw: string) => {
+    const cleaned = raw.trim() || 'https://www.google.com';
     const full = cleaned.startsWith('http') ? cleaned : `https://${cleaned}`;
-    setCurrentUrl(full);
+    const nextStack = [...historyStack.slice(0, historyIdx + 1), full];
+    setHistoryStack(nextStack);
+    setHistoryIdx(nextStack.length - 1);
     setUrlInput(full);
-    setHistoryList((prev) => [full, ...prev.filter((h) => h !== full)]);
     setShowHistory(false);
     setNavigatedUrl(true);
     logAction('navigated');
@@ -127,9 +131,7 @@ export const InternetEmailSim: React.FC<{ onSnapshot: (snap: SimSnapshot) => voi
   };
 
   const toggleBookmark = () => {
-    setBookmarks((prev) =>
-      prev.includes(currentUrl) ? prev.filter((b) => b !== currentUrl) : [currentUrl, ...prev]
-    );
+    setBookmarks((prev) => (prev.includes(currentUrl) ? prev.filter((b) => b !== currentUrl) : [currentUrl, ...prev]));
     setBookmarkAdded(true);
     logAction('bookmarked');
   };
@@ -167,47 +169,94 @@ export const InternetEmailSim: React.FC<{ onSnapshot: (snap: SimSnapshot) => voi
     setEmailStatus('✅ ایمیل با موفقیت ارسال و در پوشه ارسال‌شده ذخیره شد.');
   };
 
-  const startReply = (mail: EmailItem) => {
-    setToAddr(mail.from);
-    setSubject(`پاسخ: ${mail.subject}`);
-    setBody(`\n\n--- در پاسخ به پیام قبلی ---\n${mail.body}`);
-    setEmailView('compose');
-    setEmailReplied(true);
-    logAction('email_reply');
-  };
-
   const activeEmail = emails.find((e) => e.id === activeEmailId);
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-950">
-      {/* Top App Tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-100 p-2.5 dark:border-slate-800 dark:bg-slate-900">
+    <div className="flex h-full flex-col overflow-hidden bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      {/* Chrome Tab Strip */}
+      <div dir="ltr" className="flex items-end gap-1 bg-slate-200 px-2 pt-1.5 text-xs dark:bg-slate-800">
         <button
           type="button"
           onClick={() => setTab('browser')}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-            tab === 'browser' ? 'bg-sky-700 text-white' : 'bg-white text-slate-700 dark:bg-slate-800 dark:text-slate-200'
+          className={`inline-flex items-center gap-1.5 rounded-t-lg px-3 py-1.5 font-semibold transition ${
+            tab === 'browser' ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-950 dark:text-white' : 'text-slate-600 hover:bg-white/60 dark:text-slate-300'
           }`}
         >
-          <Globe className="h-4 w-4" />
-          <span>مرورگر وب (Browser)</span>
+          <Globe className="h-3.5 w-3.5 text-blue-600" />
+          <span>Google — New Tab</span>
         </button>
         <button
           type="button"
           onClick={() => setTab('email')}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-            tab === 'email' ? 'bg-sky-700 text-white' : 'bg-white text-slate-700 dark:bg-slate-800 dark:text-slate-200'
+          className={`inline-flex items-center gap-1.5 rounded-t-lg px-3 py-1.5 font-semibold transition ${
+            tab === 'email' ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-950 dark:text-white' : 'text-slate-600 hover:bg-white/60 dark:text-slate-300'
           }`}
         >
-          <Mail className="h-4 w-4" />
-          <span>ایمیل (Email Client)</span>
+          <Mail className="h-3.5 w-3.5 text-rose-600" />
+          <span>Gmail / ایمیل</span>
         </button>
       </div>
 
       {tab === 'browser' ? (
-        <div className="p-3 sm:p-4 space-y-3">
-          {/* Address bar */}
-          <form onSubmit={handleNavigate} className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-1 flex-col overflow-hidden">
+          {/* Chrome Toolbar (Back/Forward/Refresh/URL/Bookmark/History) */}
+          <form
+            dir="ltr"
+            onSubmit={(e) => {
+              e.preventDefault();
+              navigateTo(urlInput);
+            }}
+            className="flex items-center gap-1.5 border-b border-slate-200 bg-white px-2 py-1.5 dark:border-slate-800 dark:bg-slate-950"
+          >
+            <button
+              type="button"
+              disabled={historyIdx <= 0}
+              onClick={() => {
+                const idx = Math.max(0, historyIdx - 1);
+                setHistoryIdx(idx);
+                setUrlInput(historyStack[idx]);
+              }}
+              className="rounded-full p-1 hover:bg-slate-100 disabled:opacity-30 dark:hover:bg-slate-800"
+              title="Back"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={historyIdx >= historyStack.length - 1}
+              onClick={() => {
+                const idx = Math.min(historyStack.length - 1, historyIdx + 1);
+                setHistoryIdx(idx);
+                setUrlInput(historyStack[idx]);
+              }}
+              className="rounded-full p-1 hover:bg-slate-100 disabled:opacity-30 dark:hover:bg-slate-800"
+              title="Forward"
+            >
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowHistory(false)}
+              className="rounded-full p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+              title="Refresh (F5)"
+            >
+              <RotateCw className="h-3.5 w-3.5" />
+            </button>
+            <input
+              type="text"
+              dir="ltr"
+              value={urlInput}
+              onChange={(e) => setUrlInput(e.target.value)}
+              className="font-mono-code min-w-0 flex-1 rounded-full border border-slate-300 bg-slate-100 px-3 py-1 text-xs focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            />
+            <button
+              type="button"
+              onClick={toggleBookmark}
+              title="Bookmark this tab"
+              className={`rounded-full p-1.5 ${bookmarks.includes(currentUrl) ? 'text-amber-500' : 'text-slate-500 hover:bg-slate-100'}`}
+            >
+              <Star className="h-3.5 w-3.5" fill={bookmarks.includes(currentUrl) ? 'currentColor' : 'none'} />
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -215,190 +264,102 @@ export const InternetEmailSim: React.FC<{ onSnapshot: (snap: SimSnapshot) => voi
                 setHistoryViewed(true);
                 logAction('history');
               }}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-2 text-xs font-medium ${
-                showHistory ? 'border-sky-600 bg-sky-50 text-sky-800 dark:bg-sky-950/50 dark:text-sky-200' : 'border-slate-300 dark:border-slate-700'
-              }`}
+              title="History"
+              className={`rounded-full p-1.5 ${showHistory ? 'bg-blue-100 text-blue-700' : 'text-slate-500 hover:bg-slate-100'}`}
             >
               <History className="h-3.5 w-3.5" />
-              <span>تاریخچه</span>
-            </button>
-            <input
-              type="text"
-              dir="ltr"
-              value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="https://..."
-              className="font-mono-code min-w-[160px] flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-            <button type="submit" className="inline-flex items-center gap-1 rounded-lg bg-sky-700 px-3 py-2 text-xs font-bold text-white">
-              <ArrowRight className="h-3.5 w-3.5" />
-              <span>رفتن</span>
-            </button>
-            <button
-              type="button"
-              onClick={toggleBookmark}
-              title="افزودن به بوکمارک"
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-2 text-xs font-bold ${
-                bookmarks.includes(currentUrl)
-                  ? 'border-amber-400 bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
-                  : 'border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
-              }`}
-            >
-              <Star className="h-3.5 w-3.5" />
-              <span>بوکمارک</span>
             </button>
           </form>
 
-          {/* Bookmarks Strip */}
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 pb-2 text-[11px] dark:border-slate-800">
-            <span className="font-bold text-slate-500">نشانک‌ها:</span>
+          {/* Bookmarks Bar */}
+          <div dir="ltr" className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 bg-slate-50 px-3 py-1 text-[10px] dark:border-slate-800 dark:bg-slate-900">
             {bookmarks.map((bm) => (
               <button
                 key={bm}
                 type="button"
-                onClick={() => {
-                  setCurrentUrl(bm);
-                  setUrlInput(bm);
-                }}
-                className="font-mono-code rounded-md bg-slate-100 px-2 py-0.5 text-sky-700 hover:bg-sky-50 dark:bg-slate-800 dark:text-sky-300"
+                onClick={() => navigateTo(bm)}
+                className="font-mono-code rounded px-2 py-0.5 text-slate-700 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 {bm.replace('https://', '')}
               </button>
             ))}
           </div>
 
-          {showHistory ? (
-            <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-xs font-bold">تاریخچه صفحات بازدیدشده ({toPersianDigits(historyList.length)})</div>
-              {historyList.map((h) => (
-                <div key={h} className="font-mono-code text-xs text-slate-600 dark:text-slate-300">
-                  • {h}
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50">
-              <div className="text-center">
-                <div className="text-xs font-mono-code text-slate-500">{currentUrl}</div>
-                <div className="mt-1 text-base font-extrabold text-slate-900 dark:text-white">
-                  موتور جستجوی آزمایشگاه ICDL
-                </div>
+          {/* Browser Viewport */}
+          <div className="flex-1 overflow-auto p-4">
+            {showHistory ? (
+              <div className="mx-auto max-w-lg space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900">
+                <div className="text-xs font-bold">تاریخچه بازدیدها ({toPersianDigits(historyStack.length)})</div>
+                {historyStack.map((h, i) => (
+                  <div key={`${h}-${i}`} className="font-mono-code text-xs text-slate-600 dark:text-slate-300">
+                    • {h}
+                  </div>
+                ))}
               </div>
-              <form onSubmit={handleSearch} className="mx-auto flex max-w-md gap-2">
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute right-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="عبارت مورد نظر را جستجو کنید..."
-                    className="w-full rounded-lg border border-slate-300 bg-white py-2 pr-8 pl-3 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                  />
+            ) : (
+              <div className="mx-auto max-w-xl space-y-4 pt-4 text-center">
+                <div dir="ltr" className="text-4xl font-extrabold tracking-tight select-none">
+                  <span className="text-blue-600">G</span>
+                  <span className="text-red-500">o</span>
+                  <span className="text-amber-500">o</span>
+                  <span className="text-blue-600">g</span>
+                  <span className="text-green-600">l</span>
+                  <span className="text-red-500">e</span>
                 </div>
-                <button type="submit" className="rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white">
-                  جستجو
-                </button>
-              </form>
-              {searchResults.length > 0 && (
-                <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-950">
-                  {searchResults.map((res) => (
-                    <div key={res} className="text-xs font-medium text-sky-800 dark:text-sky-300">
-                      {res}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+                <form onSubmit={handleSearch} className="flex gap-2">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute right-3 top-2.5 h-4 w-4 text-slate-400" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="جستجو در گوگل..."
+                      className="w-full rounded-full border border-slate-300 bg-white py-2 pr-9 pl-4 text-xs shadow-sm focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </div>
+                  <button type="submit" className="rounded-full bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700">
+                    جستجو
+                  </button>
+                </form>
+                {searchResults.length > 0 && (
+                  <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-right dark:border-slate-800 dark:bg-slate-900">
+                    {searchResults.map((res) => (
+                      <div key={res} className="text-xs font-semibold text-blue-700 dark:text-blue-400">{res}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       ) : (
-        <div className="p-3 sm:p-4 space-y-3">
+        <div className="flex-1 overflow-auto p-3 space-y-3">
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setEmailView('compose')}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-bold text-white"
-            >
+            <button type="button" onClick={() => setEmailView('compose')} className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-bold text-white">
               <Mail className="h-3.5 w-3.5" />
-              <span>ایمیل جدید (Compose)</span>
+              <span>Compose</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setEmailView('inbox')}
-              className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-medium ${
-                emailView === 'inbox' ? 'border-sky-600 bg-sky-50 text-sky-800 dark:bg-sky-950/50' : 'border-slate-300 dark:border-slate-700'
-              }`}
-            >
+            <button type="button" onClick={() => setEmailView('inbox')} className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-medium ${emailView === 'inbox' ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-slate-300'}`}>
               <Inbox className="h-3.5 w-3.5" />
-              <span>صندوق ورودی</span>
+              <span>Inbox</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setEmailView('sent')}
-              className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-medium ${
-                emailView === 'sent' ? 'border-sky-600 bg-sky-50 text-sky-800 dark:bg-sky-950/50' : 'border-slate-300 dark:border-slate-700'
-              }`}
-            >
+            <button type="button" onClick={() => setEmailView('sent')} className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-medium ${emailView === 'sent' ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-slate-300'}`}>
               <Send className="h-3.5 w-3.5" />
-              <span>ارسال‌شده</span>
+              <span>Sent</span>
             </button>
           </div>
-
-          {emailStatus && (
-            <div className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
-              {emailStatus}
-            </div>
-          )}
+          {emailStatus && <div className="rounded bg-emerald-50 px-3 py-1.5 text-xs text-emerald-800">{emailStatus}</div>}
 
           {emailView === 'compose' ? (
-            <form onSubmit={handleSendEmail} className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={toAddr}
-                  onChange={(e) => setToAddr(e.target.value)}
-                  placeholder="To (گیرنده): user@example.com"
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                />
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={ccAddr}
-                  onChange={(e) => {
-                    setCcAddr(e.target.value);
-                    if (e.target.value.trim()) setEmailCcOrBccUsed(true);
-                  }}
-                  placeholder="CC (رونوشت)"
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                />
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={bccAddr}
-                  onChange={(e) => {
-                    setBccAddr(e.target.value);
-                    if (e.target.value.trim()) setEmailCcOrBccUsed(true);
-                  }}
-                  placeholder="BCC (رونوشت مخفی)"
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                />
+            <form onSubmit={handleSendEmail} className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900">
+              <div className="grid grid-cols-3 gap-2">
+                <input type="text" dir="ltr" value={toAddr} onChange={(e) => setToAddr(e.target.value)} placeholder="To" className="rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:bg-slate-950" />
+                <input type="text" dir="ltr" value={ccAddr} onChange={(e) => { setCcAddr(e.target.value); if (e.target.value.trim()) setEmailCcOrBccUsed(true); }} placeholder="CC" className="rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:bg-slate-950" />
+                <input type="text" dir="ltr" value={bccAddr} onChange={(e) => { setBccAddr(e.target.value); if (e.target.value.trim()) setEmailCcOrBccUsed(true); }} placeholder="BCC" className="rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:bg-slate-950" />
               </div>
-              <input
-                type="text"
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                placeholder="موضوع ایمیل (Subject)..."
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-              />
-              <textarea
-                rows={4}
-                value={body}
-                onChange={(e) => setBody(e.target.value)}
-                placeholder="متن ایمیل را اینجا بنویسید..."
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-              />
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <input type="text" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:bg-slate-950" />
+              <textarea rows={4} value={body} onChange={(e) => setBody(e.target.value)} placeholder="متن ایمیل..." className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs dark:bg-slate-950" />
+              <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -406,66 +367,56 @@ export const InternetEmailSim: React.FC<{ onSnapshot: (snap: SimSnapshot) => voi
                     setEmailAttachmentAdded(true);
                     logAction('attached');
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
                 >
                   <Paperclip className="h-3.5 w-3.5" />
-                  <span>{attachmentName ? `پیوست: ${attachmentName}` : 'پیوست فایل'}</span>
+                  <span>{attachmentName || 'Attach File'}</span>
                 </button>
-                <button type="submit" className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-1.5 text-xs font-bold text-white">
+                <button type="submit" className="inline-flex items-center gap-1 rounded bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white">
                   <Send className="h-3.5 w-3.5" />
-                  <span>ارسال ایمیل</span>
+                  <span>ارسال</span>
                 </button>
               </div>
             </form>
           ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-              <div className="space-y-1.5 md:col-span-5">
-                {emails
-                  .filter((e) => e.folder === emailView)
-                  .map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setActiveEmailId(m.id)}
-                      className={`w-full rounded-xl border p-2.5 text-right text-xs ${
-                        activeEmailId === m.id
-                          ? 'border-sky-600 bg-sky-50 dark:border-sky-500 dark:bg-sky-950/50'
-                          : 'border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900'
-                      }`}
-                    >
-                      <div className="font-bold text-slate-900 dark:text-white">{m.subject}</div>
-                      <div className="mt-0.5 text-[11px] text-slate-500">{emailView === 'inbox' ? m.from : m.to}</div>
-                    </button>
-                  ))}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+              <div className="space-y-1 sm:col-span-5">
+                {emails.filter((e) => e.folder === emailView).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setActiveEmailId(m.id)}
+                    className={`w-full rounded border p-2 text-right text-xs ${activeEmailId === m.id ? 'border-blue-600 bg-blue-50' : 'border-slate-200 bg-slate-50'}`}
+                  >
+                    <div className="font-bold">{m.subject}</div>
+                    <div className="text-[10px] text-slate-500">{emailView === 'inbox' ? m.from : m.to}</div>
+                  </button>
+                ))}
               </div>
-              <div className="rounded-xl border border-slate-200 p-3.5 text-xs md:col-span-7 dark:border-slate-800">
+              <div className="rounded border border-slate-200 p-3 text-xs sm:col-span-7">
                 {activeEmail && activeEmail.folder === emailView ? (
                   <div className="space-y-2">
-                    <div className="font-bold text-slate-900 dark:text-white">{activeEmail.subject}</div>
-                    <div className="text-[11px] text-slate-500">
-                      از: {activeEmail.from} · به: {activeEmail.to}
-                      {activeEmail.cc ? ` · CC: ${activeEmail.cc}` : ''}
-                    </div>
-                    <p className="whitespace-pre-line leading-6 text-slate-700 dark:text-slate-300">{activeEmail.body}</p>
-                    {activeEmail.attachment && (
-                      <div className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-1 text-[11px] font-mono-code dark:bg-slate-800">
-                        <Paperclip className="h-3 w-3" />
-                        {activeEmail.attachment}
-                      </div>
-                    )}
+                    <div className="font-bold">{activeEmail.subject}</div>
+                    <p className="whitespace-pre-line leading-6">{activeEmail.body}</p>
                     {emailView === 'inbox' && (
                       <button
                         type="button"
-                        onClick={() => startReply(activeEmail)}
-                        className="mt-2 inline-flex items-center gap-1 rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-bold text-white"
+                        onClick={() => {
+                          setToAddr(activeEmail.from);
+                          setSubject(`پاسخ: ${activeEmail.subject}`);
+                          setEmailView('compose');
+                          setEmailReplied(true);
+                          logAction('email_reply');
+                        }}
+                        className="inline-flex items-center gap-1 rounded bg-blue-700 px-3 py-1 font-bold text-white"
                       >
                         <Reply className="h-3.5 w-3.5" />
-                        <span>پاسخ (Reply)</span>
+                        <span>Reply</span>
                       </button>
                     )}
                   </div>
                 ) : (
-                  <div className="text-slate-400">ایمیلی برای نمایش انتخاب کنید.</div>
+                  <div className="text-slate-400">ایمیلی انتخاب کنید.</div>
                 )}
               </div>
             </div>

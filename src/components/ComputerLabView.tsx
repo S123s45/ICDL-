@@ -13,9 +13,6 @@ import {
   Maximize2,
   Minimize2,
   Minus,
-  MousePointer2,
-  Presentation,
-  RotateCw,
   Search,
   Settings,
   Square,
@@ -33,6 +30,8 @@ import { CloudCollabSim } from './simulator/CloudCollabSim';
 import { evaluateSimulatorSnapshot } from './simulator/evaluator';
 import { ExcelSim } from './simulator/ExcelSim';
 import { InternetEmailSim } from './simulator/InternetEmailSim';
+import { emitSimShortcut, EN_TO_FA_MAP, insertTextIntoElement } from './simulator/keyboardMap';
+import { LaptopKeyboard } from './simulator/LaptopKeyboard';
 import { PowerPointSim } from './simulator/PowerPointSim';
 import { createEmptySnapshot, SimEvalOutput, SimSnapshot } from './simulator/types';
 import { WindowsSim } from './simulator/WindowsSim';
@@ -88,14 +87,14 @@ const MODULE_DEFAULT_APP: Record<SkillModuleId, WinAppId> = {
   'digital-collaboration': 'cloud',
 };
 
-const renderAppIcon = (id: WinAppId, sizeClass = 'h-6 w-6') => {
+const renderAppIcon = (id: WinAppId, sizeClass = 'h-5 w-5') => {
   switch (id) {
-    case 'explorer': return <HardDrive className={`${sizeClass} text-amber-300`} />;
+    case 'explorer': return <HardDrive className={`${sizeClass} text-amber-200`} />;
     case 'recycle': return <Trash2 className={`${sizeClass} text-slate-200`} />;
     case 'settings': return <Settings className={`${sizeClass} text-sky-200`} />;
     case 'word': return <FileText className={`${sizeClass} text-white`} />;
     case 'excel': return <FileSpreadsheet className={`${sizeClass} text-white`} />;
-    case 'powerpoint': return <Presentation className={`${sizeClass} text-white`} />;
+    case 'powerpoint': return <FileText className={`${sizeClass} text-white`} />;
     case 'access': return <Database className={`${sizeClass} text-white`} />;
     case 'chrome': return <Globe className={`${sizeClass} text-white`} />;
     case 'cloud': return <Cloud className={`${sizeClass} text-white`} />;
@@ -118,12 +117,15 @@ export const ComputerLabView: React.FC = () => {
     recordPracticalSubmission,
   } = useApp();
 
+  const [isPortrait, setIsPortrait] = useState<boolean>(
+    () => typeof window !== 'undefined' && window.innerHeight > window.innerWidth
+  );
   const [wallpaper, setWallpaper] = useState<'sky' | 'slate' | 'emerald' | 'indigo'>('sky');
-  const [missionOpen, setMissionOpen] = useState(true);
-  const [landscapeMode, setLandscapeMode] = useState(false);
+  const [missionOpen, setMissionOpen] = useState(false);
   const [startMenuOpen, setStartMenuOpen] = useState(false);
   const [startSearch, setStartSearch] = useState('');
   const [sysLang, setSysLang] = useState<'FA' | 'EN'>('FA');
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [clockText, setClockText] = useState('');
   const [dateText, setDateText] = useState('');
   const [selectedDesktopId, setSelectedDesktopId] = useState<string | null>(null);
@@ -134,8 +136,12 @@ export const ComputerLabView: React.FC = () => {
 
   // Virtual Mouse & Touchpad state
   const [mouseActive, setMouseActive] = useState(false);
-  const [cursorPos, setCursorPos] = useState({ x: 180, y: 220 });
+  const [cursorPos, setCursorPos] = useState({ x: 240, y: 180 });
   const touchLastRef = useRef<{ x: number; y: number } | null>(null);
+
+  // Last focused text input/textarea inside the laptop simulator
+  const lastFocusedInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
 
   // Right-click context menu state
   const [ctxMenu, setCtxMenu] = useState<{
@@ -151,17 +157,58 @@ export const ComputerLabView: React.FC = () => {
   const [propsDialog, setPropsDialog] = useState<string | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
 
-  // Windows stack
   const zCounterRef = useRef(20);
   const [windows, setWindows] = useState<OpenWindowState[]>([]);
-
-  // Per-module snapshots so all actions across open windows are preserved
   const snapshotsRef = useRef<Partial<Record<SkillModuleId, SimSnapshot>>>({});
   const [activeEvalModule, setActiveEvalModule] = useState<SkillModuleId>(
     simulatorContext?.moduleId || 'computer-essentials'
   );
 
-  // Live clock
+  // Convert viewport client coordinates into laptop desktop space (handles forced 90° rotation)
+  const toDeskCoords = useCallback(
+    (clientX: number, clientY: number) => {
+      if (!isPortrait) return { x: clientX, y: clientY };
+      return { x: clientY, y: window.innerWidth - clientX };
+    },
+    [isPortrait]
+  );
+
+  // Convert delta drag vectors into rotated desktop space
+  const toDeskDelta = useCallback(
+    (dx: number, dy: number) => {
+      if (!isPortrait) return { dx, dy };
+      return { dx: dy, dy: -dx };
+    },
+    [isPortrait]
+  );
+
+  const deskWidth = isPortrait ? (typeof window !== 'undefined' ? window.innerHeight : 800) : (typeof window !== 'undefined' ? window.innerWidth : 1024);
+  const deskHeight = isPortrait ? (typeof window !== 'undefined' ? window.innerWidth : 400) : (typeof window !== 'undefined' ? window.innerHeight : 768);
+
+  // Track viewport orientation & try native landscape lock on mount
+  useEffect(() => {
+    const onResize = () => setIsPortrait(window.innerHeight > window.innerWidth);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    try {
+      const ori = screen.orientation as unknown as { lock?: (o: string) => Promise<void> };
+      ori?.lock?.('landscape').catch(() => {});
+    } catch {
+      // safe fallback: CSS 90deg rotation already enforces landscape
+    }
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      try {
+        const ori = screen.orientation as unknown as { unlock?: () => void };
+        ori?.unlock?.();
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
+
+  // Track live clock & Persian date
   useEffect(() => {
     const updateClock = () => {
       const now = new Date();
@@ -169,9 +216,71 @@ export const ComputerLabView: React.FC = () => {
       setDateText(now.toLocaleDateString('fa-IR'));
     };
     updateClock();
-    const timer = window.setInterval(updateClock, 15000);
-    return () => window.clearInterval(timer);
+    const t = window.setInterval(updateClock, 15000);
+    return () => window.clearInterval(t);
   }, []);
+
+  // Track last focused input inside simulator so on-screen keyboard types right into it
+  useEffect(() => {
+    const onFocusIn = (e: FocusEvent) => {
+      const t = e.target;
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) {
+        if (rootRef.current?.contains(t)) {
+          lastFocusedInputRef.current = t;
+        }
+      }
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
+  }, []);
+
+  // Global FA/EN auto-conversion of physical/phone English keystrokes when sysLang === 'FA'
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) return;
+
+      // Alt+Shift switches global laptop language
+      if (e.altKey && e.key === 'Shift') {
+        e.preventDefault();
+        setSysLang((l) => (l === 'FA' ? 'EN' : 'FA'));
+        return;
+      }
+
+      // Forward function keys & Ctrl shortcuts directly to simulator apps
+      if (['F2', 'F5', 'F12'].includes(e.key)) {
+        e.preventDefault();
+        emitSimShortcut(e.key);
+        return;
+      }
+      if (e.ctrlKey && !e.altKey) {
+        const up = e.key.toUpperCase();
+        if (['B', 'S', 'C', 'V', 'X', 'Z'].includes(up)) {
+          emitSimShortcut(`Ctrl+${up}`);
+          if (up === 'S' || up === 'B') e.preventDefault();
+          return;
+        }
+      }
+
+      // Auto-convert English keyboard keys to Windows Persian when sysLang === 'FA'
+      if (sysLang === 'FA' && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
+        const target = e.target;
+        if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+          if (target.type === 'email' || target.type === 'url' || target.type === 'password' || target.type === 'number') {
+            return;
+          }
+          // Leave Excel formulas starting with '=' untouched in English
+          if (target.value.startsWith('=')) return;
+          const mapped = EN_TO_FA_MAP[e.key];
+          if (mapped) {
+            e.preventDefault();
+            insertTextIntoElement(target, mapped);
+          }
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [sysLang]);
 
   const openAppWindow = useCallback((appId: WinAppId) => {
     const meta = APP_META[appId];
@@ -180,13 +289,12 @@ export const ComputerLabView: React.FC = () => {
     setCtxMenu(null);
     zCounterRef.current += 1;
     const nextZ = zCounterRef.current;
-    const isNarrow = typeof window !== 'undefined' && window.innerWidth < 768;
     setWindows((prev) => {
       const existing = prev.find((w) => w.id === appId);
       if (existing) {
         return prev.map((w) => (w.id === appId ? { ...w, minimized: false, z: nextZ } : w));
       }
-      const offset = (prev.length % 5) * 22;
+      const offset = (prev.length % 4) * 18;
       return [
         ...prev,
         {
@@ -194,24 +302,23 @@ export const ComputerLabView: React.FC = () => {
           title: meta.title,
           headerBg: meta.headerBg,
           minimized: false,
-          maximized: isNarrow,
+          maximized: true,
           z: nextZ,
-          x: 96 + offset,
-          y: 18 + offset,
+          x: 88 + offset,
+          y: 12 + offset,
         },
       ];
     });
   }, []);
 
-  // Auto-open the matching app when launched from any of the 350 exercises or 350 practical exams
+  // Auto-open matching app when launched from any of the 350 exercises / 350 practical exams
   useEffect(() => {
     if (simulatorContext?.moduleId) {
       setActiveEvalModule(simulatorContext.moduleId);
       setEvalResult(null);
       setRecordedSuccess(false);
       setShowEvalModal(false);
-      const targetApp = MODULE_DEFAULT_APP[simulatorContext.moduleId];
-      openAppWindow(targetApp);
+      openAppWindow(MODULE_DEFAULT_APP[simulatorContext.moduleId]);
     }
   }, [simulatorContext?.itemId, simulatorContext?.source, simulatorContext?.moduleId, openAppWindow]);
 
@@ -221,39 +328,13 @@ export const ComputerLabView: React.FC = () => {
 
   const handleExitLab = () => {
     try {
-      if (document.fullscreenElement) {
-        document.exitFullscreen().catch(() => {});
-      }
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     } catch {
       // ignore
     }
     if (simulatorContext?.source === 'exercise') setActiveSection('exercises');
     else if (simulatorContext?.source === 'practical-exam') setActiveSection('practical-exams');
     else setActiveSection('dashboard');
-  };
-
-  const handleToggleLandscapeFullscreen = async () => {
-    const next = !landscapeMode;
-    setLandscapeMode(next);
-    try {
-      if (next) {
-        if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
-          await document.documentElement.requestFullscreen();
-        }
-        const ori = screen.orientation as unknown as { lock?: (o: string) => Promise<void> };
-        if (ori?.lock) {
-          await ori.lock('landscape').catch(() => {});
-        }
-      } else {
-        if (document.fullscreenElement) {
-          await document.exitFullscreen();
-        }
-        const ori = screen.orientation as unknown as { unlock?: () => void };
-        ori?.unlock?.();
-      }
-    } catch {
-      // graceful fallback on iOS/WebView
-    }
   };
 
   const bringToFront = (id: WinAppId) => {
@@ -263,7 +344,6 @@ export const ComputerLabView: React.FC = () => {
     setActiveEvalModule(APP_META[id].moduleId);
   };
 
-  // Dragging window titlebar
   const startWindowDrag = (e: React.PointerEvent, id: WinAppId) => {
     const win = windows.find((w) => w.id === id);
     if (!win || win.maximized) return;
@@ -273,10 +353,9 @@ export const ComputerLabView: React.FC = () => {
     const initX = win.x;
     const initY = win.y;
     const onMove = (ev: PointerEvent) => {
+      const { dx, dy } = toDeskDelta(ev.clientX - startX, ev.clientY - startY);
       setWindows((prev) =>
-        prev.map((w) =>
-          w.id === id ? { ...w, x: Math.max(0, initX + (ev.clientX - startX)), y: Math.max(0, initY + (ev.clientY - startY)) } : w
-        )
+        prev.map((w) => (w.id === id ? { ...w, x: Math.max(0, initX + dx), y: Math.max(0, initY + dy) } : w))
       );
     };
     const onUp = () => {
@@ -287,39 +366,38 @@ export const ComputerLabView: React.FC = () => {
     window.addEventListener('pointerup', onUp);
   };
 
-  // Virtual touchpad drag & clicks
+  // Virtual touchpad drag & click
   const handleTouchpadMove = (e: React.TouchEvent | React.PointerEvent) => {
     const pt = 'touches' in e ? e.touches[0] : e;
     if (!pt) return;
     if (touchLastRef.current) {
-      const dx = (pt.clientX - touchLastRef.current.x) * 1.9;
-      const dy = (pt.clientY - touchLastRef.current.y) * 1.9;
+      const { dx, dy } = toDeskDelta(pt.clientX - touchLastRef.current.x, pt.clientY - touchLastRef.current.y);
       setCursorPos((p) => ({
-        x: Math.max(4, Math.min(window.innerWidth - 10, p.x + dx)),
-        y: Math.max(4, Math.min(window.innerHeight - 10, p.y + dy)),
+        x: Math.max(4, Math.min(deskWidth - 10, p.x + dx * 1.9)),
+        y: Math.max(4, Math.min(deskHeight - 10, p.y + dy * 1.9)),
       }));
     }
     touchLastRef.current = { x: pt.clientX, y: pt.clientY };
   };
 
   const fireVirtualClick = (button: 'left' | 'right') => {
-    const el = document.elementFromPoint(cursorPos.x, cursorPos.y) as HTMLElement | null;
+    // Map desk coordinates back to viewport coordinates for elementFromPoint
+    const clientX = isPortrait ? window.innerWidth - cursorPos.y : cursorPos.x;
+    const clientY = isPortrait ? cursorPos.x : cursorPos.y;
+    const el = document.elementFromPoint(clientX, clientY) as HTMLElement | null;
     if (!el) return;
     if (button === 'left') {
       el.focus?.();
-      el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: cursorPos.x, clientY: cursorPos.y }));
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX, clientY }));
     } else {
-      el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: cursorPos.x, clientY: cursorPos.y }));
+      el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX, clientY }));
     }
   };
 
-  // Create desktop shortcut item via context menu
   const createDesktopItem = (kind: DesktopCustomIcon['kind']) => {
     const count = customIcons.length + 1;
     const label = kind === 'folder' ? `New Folder ${count}` : kind === 'word' ? `Document_${count}.docx` : `Sheet_${count}.xlsx`;
-    const newItem: DesktopCustomIcon = { id: `cust_${Date.now()}`, name: label, kind };
-    setCustomIcons((prev) => [...prev, newItem]);
-    // Log folder creation on computer-essentials snapshot
+    setCustomIcons((prev) => [...prev, { id: `cust_${Date.now()}`, name: label, kind }]);
     const cur = snapshotsRef.current['computer-essentials'] || createEmptySnapshot('computer-essentials');
     snapshotsRef.current['computer-essentials'] = {
       ...cur,
@@ -331,10 +409,14 @@ export const ComputerLabView: React.FC = () => {
   };
 
   const openCtxAt = (clientX: number, clientY: number, targetType: 'desktop' | 'app' | 'custom', targetId?: string) => {
-    const safeX = Math.min(clientX, Math.max(12, window.innerWidth - 205));
-    const safeY = Math.min(clientY, Math.max(12, window.innerHeight - 250));
+    const pos = toDeskCoords(clientX, clientY);
     setCtxSubNew(false);
-    setCtxMenu({ x: safeX, y: safeY, targetType, targetId });
+    setCtxMenu({
+      x: Math.min(Math.max(6, pos.x), Math.max(12, deskWidth - 195)),
+      y: Math.min(Math.max(30, pos.y), Math.max(30, deskHeight - 210)),
+      targetType,
+      targetId,
+    });
   };
 
   const handleEvaluateAndSave = () => {
@@ -374,7 +456,7 @@ export const ComputerLabView: React.FC = () => {
         totalMaxPoints,
         earnedPoints,
         instructorFeedback:
-          'این آزمون عملی در شبیه‌ساز دسکتاپ ویندوز و آفیس با موفقیت ارزیابی و نمره آن مستقیماً در کارنامه اصلی شما ثبت شد.',
+          'این آزمون عملی در شبیه‌ساز افقی لپ‌تاپ ویندوز و آفیس با موفقیت ارزیابی و نمره آن مستقیماً در کارنامه اصلی شما ثبت شد.',
       };
       recordPracticalSubmission(submission);
       setRecordedSuccess(true);
@@ -388,89 +470,113 @@ export const ComputerLabView: React.FC = () => {
     APP_META[id].label.toLowerCase().includes(startSearch.trim().toLowerCase())
   );
 
+  // Forced-landscape container style (rotates 90° seamlessly if phone is held vertically)
+  const containerStyle: React.CSSProperties = isPortrait
+    ? {
+        position: 'fixed',
+        top: '50%',
+        left: '50%',
+        width: '100dvh',
+        height: '100dvw',
+        transform: 'translate(-50%, -50%) rotate(90deg)',
+        transformOrigin: 'center center',
+        background: WALLPAPER_MAP[wallpaper],
+      }
+    : {
+        position: 'fixed',
+        inset: 0,
+        width: '100vw',
+        height: '100dvh',
+        background: WALLPAPER_MAP[wallpaper],
+      };
+
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col overflow-hidden select-none text-white"
-      style={{ background: WALLPAPER_MAP[wallpaper] }}
+      ref={rootRef}
+      style={containerStyle}
+      className="z-50 flex flex-col overflow-hidden select-none text-white"
       onClick={() => {
         setCtxMenu(null);
         setStartMenuOpen(false);
       }}
     >
-      {/* ==================== TOP COLLAPSIBLE MISSION BAR ==================== */}
-      <div className="z-[70] border-b border-white/15 bg-slate-950/90 px-2.5 py-1.5 backdrop-blur-md">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setMissionOpen((v) => !v)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-[11px] font-bold hover:bg-white/20"
-            >
-              {missionOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-              <span>مأموریت</span>
-            </button>
-            <div className="truncate text-xs font-bold text-sky-200">
-              {simulatorContext && simulatorContext.source !== 'free'
-                ? simulatorContext.title
-                : '🖥️ محیط آزاد شبیه‌ساز ویندوز ۱۰/۱۱ و آفیس'}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => void handleToggleLandscapeFullscreen()}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition ${
-                landscapeMode ? 'bg-sky-600 text-white' : 'bg-white/10 text-slate-100 hover:bg-white/20'
-              }`}
-            >
-              <RotateCw className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">چرخش افقی / تمام‌صفحه</span>
-              <span className="sm:hidden">تمام‌صفحه</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setMouseActive((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition ${
-                mouseActive ? 'bg-indigo-600 text-white' : 'bg-white/10 text-slate-100 hover:bg-white/20'
-              }`}
-            >
-              <MousePointer2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">تاچ‌پد و ماوس مجازی</span>
-              <span className="sm:hidden">ماوس</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleEvaluateAndSave}
-              className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-extrabold text-white shadow hover:bg-emerald-500"
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              <span>بررسی و ثبت نتیجه</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExitLab}
-              title="خروج از شبیه‌ساز"
-              className="rounded-md bg-rose-600/80 p-1 text-white hover:bg-rose-600"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+      {/* ==================== ULTRA-SLIM 28px TOP BAR ==================== */}
+      <div className="z-[70] flex h-[28px] shrink-0 items-center justify-between gap-2 border-b border-white/15 bg-slate-950/95 px-2 text-[10px]">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setMissionOpen((v) => !v)}
+            className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded bg-white/15 px-1.5 font-bold hover:bg-white/25"
+          >
+            {missionOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            <span>مأموریت</span>
+          </button>
+          <span className="truncate font-semibold text-sky-200">
+            {simulatorContext && simulatorContext.source !== 'free'
+              ? simulatorContext.title
+              : 'دسکتاپ لپ‌تاپ ویندوز ۱۱ و آفیس'}
+          </span>
         </div>
 
-        {missionOpen && simulatorContext && simulatorContext.source !== 'free' && (
-          <div className="mt-1.5 max-h-24 overflow-y-auto border-t border-white/10 pt-1.5 text-[11px] leading-5 text-slate-200">
-            {simulatorContext.description && <div className="font-medium text-white/95">{simulatorContext.description}</div>}
-            {simulatorContext.steps && simulatorContext.steps.length > 0 && (
-              <ol className="mt-1 list-decimal space-y-0.5 pr-4 text-slate-300">
-                {simulatorContext.steps.map((s, idx) => (
-                  <li key={idx}>{s}</li>
-                ))}
-              </ol>
-            )}
-          </div>
-        )}
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setKeyboardOpen((v) => !v)}
+            className={`inline-flex h-5 items-center gap-1 rounded px-2 font-bold transition ${
+              keyboardOpen ? 'bg-sky-600 text-white' : 'bg-white/10 hover:bg-white/20'
+            }`}
+          >
+            <span>⌨️ کیبورد لپ‌تاپ</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMouseActive((v) => !v)}
+            className={`inline-flex h-5 items-center gap-1 rounded px-2 font-bold transition ${
+              mouseActive ? 'bg-indigo-600 text-white' : 'bg-white/10 hover:bg-white/20'
+            }`}
+          >
+            <span>🖱️ تاچ‌پد</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleEvaluateAndSave}
+            className="inline-flex h-5 items-center gap-1 rounded bg-emerald-600 px-2 font-extrabold text-white hover:bg-emerald-500"
+          >
+            <span>✅ بررسی و ثبت نتیجه</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExitLab}
+            className="inline-flex h-5 items-center gap-0.5 rounded bg-rose-600 px-2 font-bold text-white hover:bg-rose-500"
+          >
+            <span>✕ خروج</span>
+          </button>
+        </div>
       </div>
+
+      {/* Expandable Mission Drawer */}
+      {missionOpen && (
+        <div
+          dir="rtl"
+          className="absolute top-[28px] right-2 left-2 z-[94] max-h-36 overflow-y-auto rounded-b-xl border border-sky-400/50 bg-slate-950/95 p-2.5 text-[11px] text-slate-100 shadow-2xl backdrop-blur"
+        >
+          {simulatorContext && simulatorContext.source !== 'free' ? (
+            <>
+              <div className="font-bold text-sky-300">{simulatorContext.title}</div>
+              {simulatorContext.description && <p className="mt-1 text-slate-300">{simulatorContext.description}</p>}
+              {simulatorContext.steps && simulatorContext.steps.length > 0 && (
+                <ol className="mt-1.5 list-decimal space-y-0.5 pr-4 text-slate-200">
+                  {simulatorContext.steps.map((s, idx) => (
+                    <li key={idx}>{s}</li>
+                  ))}
+                </ol>
+              )}
+            </>
+          ) : (
+            <div>محیط آزاد تمرین لپ‌تاپ: هر برنامه دلخواه را از آیکون‌های دسکتاپ یا منوی Start باز کنید.</div>
+          )}
+        </div>
+      )}
 
       {/* ==================== DESKTOP AREA ==================== */}
       <div
@@ -495,7 +601,7 @@ export const ComputerLabView: React.FC = () => {
         }}
       >
         {/* Left-Side Desktop Icons */}
-        <div className="grid max-h-full w-fit grid-flow-col grid-rows-5 gap-2 p-3 sm:grid-rows-6">
+        <div className="grid max-h-full w-fit grid-flow-col grid-rows-4 gap-1.5 p-2 sm:grid-rows-5">
           {DESKTOP_APPS.map((appId) => {
             const meta = APP_META[appId];
             const isSel = selectedDesktopId === appId;
@@ -517,14 +623,14 @@ export const ComputerLabView: React.FC = () => {
                   setSelectedDesktopId(appId);
                   openCtxAt(e.clientX, e.clientY, 'app', appId);
                 }}
-                className={`flex w-[78px] flex-col items-center gap-1 rounded-lg p-1.5 text-center transition ${
+                className={`flex w-[70px] flex-col items-center gap-0.5 rounded-lg p-1 text-center transition ${
                   isSel ? 'bg-white/25 ring-1 ring-white/50' : 'hover:bg-white/15'
                 }`}
               >
-                <div className={`flex h-10 w-10 items-center justify-center rounded-xl shadow-md ${meta.iconBg}`}>
-                  {renderAppIcon(appId, 'h-6 w-6')}
+                <div className={`flex h-9 w-9 items-center justify-center rounded-lg shadow ${meta.iconBg}`}>
+                  {renderAppIcon(appId, 'h-5 w-5')}
                 </div>
-                <span className="line-clamp-2 text-[10px] font-medium leading-tight text-white drop-shadow">
+                <span className="line-clamp-2 text-[9px] font-medium leading-tight text-white drop-shadow">
                   {meta.label}
                 </span>
               </button>
@@ -551,16 +657,14 @@ export const ComputerLabView: React.FC = () => {
                   setSelectedDesktopId(c.id);
                   openCtxAt(e.clientX, e.clientY, 'custom', c.id);
                 }}
-                className={`flex w-[78px] flex-col items-center gap-1 rounded-lg p-1.5 text-center transition ${
+                className={`flex w-[70px] flex-col items-center gap-0.5 rounded-lg p-1 text-center transition ${
                   isSel ? 'bg-white/25 ring-1 ring-white/50' : 'hover:bg-white/15'
                 }`}
               >
-                <div className={`flex h-10 w-10 items-center justify-center rounded-xl shadow-md ${c.kind === 'folder' ? 'bg-amber-500' : c.kind === 'word' ? 'bg-[#2B579A]' : 'bg-[#217346]'}`}>
-                  {c.kind === 'folder' ? <Folder className="h-6 w-6 text-white" /> : c.kind === 'word' ? <FileText className="h-6 w-6 text-white" /> : <FileSpreadsheet className="h-6 w-6 text-white" />}
+                <div className={`flex h-9 w-9 items-center justify-center rounded-lg shadow ${c.kind === 'folder' ? 'bg-amber-500' : c.kind === 'word' ? 'bg-[#2B579A]' : 'bg-[#217346]'}`}>
+                  {c.kind === 'folder' ? <Folder className="h-5 w-5 text-white" /> : c.kind === 'word' ? <FileText className="h-5 w-5 text-white" /> : <FileSpreadsheet className="h-5 w-5 text-white" />}
                 </div>
-                <span className="line-clamp-2 text-[10px] font-medium leading-tight text-white drop-shadow">
-                  {c.name}
-                </span>
+                <span className="line-clamp-2 text-[9px] font-medium leading-tight text-white drop-shadow">{c.name}</span>
               </button>
             );
           })}
@@ -578,50 +682,47 @@ export const ComputerLabView: React.FC = () => {
               style={
                 win.maximized
                   ? { inset: 0, zIndex: win.z }
-                  : { left: win.x, top: win.y, width: 'min(92vw, 940px)', height: 'min(78vh, 580px)', zIndex: win.z }
+                  : { left: win.x, top: win.y, width: '82%', height: '86%', zIndex: win.z }
               }
               className={`absolute flex flex-col overflow-hidden border border-slate-500/60 bg-white shadow-2xl dark:bg-slate-950 ${
-                win.maximized ? 'rounded-none' : 'rounded-xl'
+                win.maximized ? 'rounded-none' : 'rounded-lg'
               }`}
             >
               {/* Colored Windows Title Bar */}
               <div
                 onPointerDown={(e) => startWindowDrag(e, win.id)}
-                className={`flex h-9 shrink-0 cursor-move items-center justify-between px-3 text-white ${win.headerBg}`}
+                className={`flex h-7 shrink-0 cursor-move items-center justify-between px-2.5 text-white ${win.headerBg}`}
               >
-                <div className="flex min-w-0 items-center gap-2 text-xs font-bold">
-                  {renderAppIcon(win.id, 'h-4 w-4')}
+                <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-bold">
+                  {renderAppIcon(win.id, 'h-3.5 w-3.5')}
                   <span className="truncate">{win.title}</span>
                 </div>
-                <div dir="ltr" className="flex items-center gap-1" onPointerDown={(e) => e.stopPropagation()}>
+                <div dir="ltr" className="flex items-center gap-0.5" onPointerDown={(e) => e.stopPropagation()}>
                   <button
                     type="button"
                     onClick={() => setWindows((prev) => prev.map((w) => (w.id === win.id ? { ...w, minimized: true } : w)))}
-                    title="Minimize"
-                    className="rounded p-1 hover:bg-white/20"
+                    className="rounded p-0.5 hover:bg-white/20"
                   >
                     <Minus className="h-3.5 w-3.5" />
                   </button>
                   <button
                     type="button"
                     onClick={() => setWindows((prev) => prev.map((w) => (w.id === win.id ? { ...w, maximized: !w.maximized } : w)))}
-                    title="Maximize / Restore"
-                    className="rounded p-1 hover:bg-white/20"
+                    className="rounded p-0.5 hover:bg-white/20"
                   >
-                    {win.maximized ? <Minimize2 className="h-3.5 w-3.5" /> : <Square className="h-3.5 w-3.5" />}
+                    {win.maximized ? <Minimize2 className="h-3 w-3" /> : <Square className="h-3 w-3" />}
                   </button>
                   <button
                     type="button"
                     onClick={() => setWindows((prev) => prev.filter((w) => w.id !== win.id))}
-                    title="Close"
-                    className="rounded p-1 hover:bg-rose-600"
+                    className="rounded p-0.5 hover:bg-rose-600"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
 
-              {/* Window Body */}
+              {/* Window Content */}
               <div className="flex-1 overflow-auto bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100">
                 {win.id === 'explorer' && <WindowsSim onSnapshot={handleSnapshot} initialView="explorer" onWallpaperChange={setWallpaper} />}
                 {win.id === 'recycle' && <WindowsSim onSnapshot={handleSnapshot} initialView="trash" onWallpaperChange={setWallpaper} />}
@@ -630,69 +731,29 @@ export const ComputerLabView: React.FC = () => {
                 {win.id === 'excel' && <ExcelSim onSnapshot={handleSnapshot} />}
                 {win.id === 'powerpoint' && <PowerPointSim onSnapshot={handleSnapshot} />}
                 {win.id === 'access' && <AccessSim onSnapshot={handleSnapshot} />}
-                {win.id === 'chrome' && <div className="p-2"><InternetEmailSim onSnapshot={handleSnapshot} /></div>}
+                {win.id === 'chrome' && <InternetEmailSim onSnapshot={handleSnapshot} />}
                 {win.id === 'cloud' && <div className="p-2"><CloudCollabSim onSnapshot={handleSnapshot} /></div>}
               </div>
             </div>
           );
         })}
 
-        {/* Rename Custom Desktop Icon Modal */}
-        {renamingCustomId && (
-          <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4" onClick={(e) => e.stopPropagation()}>
-            <div dir="rtl" className="w-full max-w-xs space-y-3 rounded-xl bg-white p-4 text-slate-900 shadow-2xl">
-              <div className="text-xs font-bold">تغییر نام (Rename)</div>
-              <input type="text" value={renameCustomDraft} onChange={(e) => setRenameCustomDraft(e.target.value)} className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" autoFocus />
-              <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setRenamingCustomId(null)} className="rounded border border-slate-300 px-3 py-1 text-xs">انصراف</button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (renameCustomDraft.trim()) {
-                      setCustomIcons((p) => p.map((i) => (i.id === renamingCustomId ? { ...i, name: renameCustomDraft.trim() } : i)));
-                    }
-                    setRenamingCustomId(null);
-                  }}
-                  className="rounded bg-sky-700 px-3 py-1 text-xs font-bold text-white"
-                >
-                  تأیید
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Properties Dialog */}
-        {propsDialog && (
-          <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4" onClick={(e) => e.stopPropagation()}>
-            <div dir="rtl" className="w-full max-w-xs space-y-2 rounded-xl bg-white p-4 text-xs text-slate-900 shadow-2xl">
-              <div className="font-bold">ویژگی‌ها (Properties)</div>
-              <div>{propsDialog}</div>
-              <button type="button" onClick={() => setPropsDialog(null)} className="mt-2 w-full rounded bg-sky-700 py-1.5 font-bold text-white">بستن</button>
-            </div>
-          </div>
-        )}
-
-        {/* Right-Click Context Menu */}
+        {/* Context Menu */}
         {ctxMenu && (
           <div
             dir="rtl"
             onClick={(e) => e.stopPropagation()}
             style={{ left: ctxMenu.x, top: ctxMenu.y }}
-            className="fixed z-[95] w-48 rounded-xl border border-slate-300 bg-white/95 p-1 text-xs text-slate-900 shadow-2xl backdrop-blur"
+            className="absolute z-[95] w-44 rounded-lg border border-slate-300 bg-white/95 p-1 text-[11px] text-slate-900 shadow-2xl"
           >
             {ctxMenu.targetType === 'desktop' && (
               <>
-                <button
-                  type="button"
-                  onClick={() => setCtxSubNew((v) => !v)}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-sky-50"
-                >
-                  <span>جدید (New)</span>
+                <button type="button" onClick={() => setCtxSubNew((v) => !v)} className="flex w-full items-center justify-between rounded px-2 py-1 hover:bg-sky-50">
+                  <span>New (جدید)</span>
                   <span>◀</span>
                 </button>
                 {ctxSubNew && (
-                  <div className="mr-2 space-y-0.5 rounded-lg bg-slate-50 p-1">
+                  <div className="mr-2 rounded bg-slate-50 p-1">
                     <button type="button" onClick={() => createDesktopItem('folder')} className="block w-full rounded px-2 py-1 text-right hover:bg-sky-100">📁 Folder</button>
                     <button type="button" onClick={() => createDesktopItem('word')} className="block w-full rounded px-2 py-1 text-right hover:bg-sky-100">📝 Word Document</button>
                     <button type="button" onClick={() => createDesktopItem('excel')} className="block w-full rounded px-2 py-1 text-right hover:bg-sky-100">📊 Excel Worksheet</button>
@@ -705,127 +766,154 @@ export const ComputerLabView: React.FC = () => {
                       setCustomIcons((p) => [...p, { ...clipboardCustom, id: `cp_${Date.now()}`, name: `${clipboardCustom.name}_Copy` }]);
                       setCtxMenu(null);
                     }}
-                    className="block w-full rounded-lg px-2.5 py-1.5 text-right hover:bg-sky-50"
+                    className="block w-full rounded px-2 py-1 text-right hover:bg-sky-50"
                   >
-                    Paste (جای‌گذاری)
+                    Paste
                   </button>
                 )}
-                <button type="button" onClick={() => setCtxMenu(null)} className="block w-full rounded-lg px-2.5 py-1.5 text-right hover:bg-sky-50">Refresh (نوسازی)</button>
-                <button type="button" onClick={() => openAppWindow('settings')} className="block w-full rounded-lg px-2.5 py-1.5 text-right hover:bg-sky-50">Display Settings</button>
+                <button type="button" onClick={() => setCtxMenu(null)} className="block w-full rounded px-2 py-1 text-right hover:bg-sky-50">Refresh</button>
+                <button type="button" onClick={() => openAppWindow('settings')} className="block w-full rounded px-2 py-1 text-right hover:bg-sky-50">Display Settings</button>
               </>
             )}
-
             {ctxMenu.targetType === 'app' && ctxMenu.targetId && (
               <>
-                <button type="button" onClick={() => openAppWindow(ctxMenu.targetId as WinAppId)} className="block w-full rounded-lg px-2.5 py-1.5 text-right font-bold hover:bg-sky-50">Open (باز کردن)</button>
+                <button type="button" onClick={() => openAppWindow(ctxMenu.targetId as WinAppId)} className="block w-full rounded px-2 py-1 text-right font-bold hover:bg-sky-50">Open</button>
                 <button
                   type="button"
                   onClick={() => {
-                    setPropsDialog(`برنامه: ${APP_META[ctxMenu.targetId as WinAppId].label} — نوع: Shortcut`);
+                    setPropsDialog(`برنامه: ${APP_META[ctxMenu.targetId as WinAppId].label}`);
                     setCtxMenu(null);
                   }}
-                  className="block w-full rounded-lg px-2.5 py-1.5 text-right hover:bg-sky-50"
+                  className="block w-full rounded px-2 py-1 text-right hover:bg-sky-50"
                 >
-                  Properties (ویژگی‌ها)
+                  Properties
                 </button>
               </>
             )}
-
             {ctxMenu.targetType === 'custom' && ctxMenu.targetId && (() => {
               const target = customIcons.find((i) => i.id === ctxMenu.targetId);
               if (!target) return null;
               return (
                 <>
-                  <button type="button" onClick={() => openAppWindow(target.kind === 'folder' ? 'explorer' : target.kind)} className="block w-full rounded-lg px-2.5 py-1.5 text-right font-bold hover:bg-sky-50">Open (باز کردن)</button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRenameCustomDraft(target.name);
-                      setRenamingCustomId(target.id);
-                      setCtxMenu(null);
-                    }}
-                    className="block w-full rounded-lg px-2.5 py-1.5 text-right hover:bg-sky-50"
-                  >
-                    Rename (تغییر نام)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setClipboardCustom(target);
-                      setCtxMenu(null);
-                    }}
-                    className="block w-full rounded-lg px-2.5 py-1.5 text-right hover:bg-sky-50"
-                  >
-                    Copy (کپی)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCustomIcons((p) => p.filter((i) => i.id !== target.id));
-                      setCtxMenu(null);
-                    }}
-                    className="block w-full rounded-lg px-2.5 py-1.5 text-right text-rose-600 hover:bg-rose-50"
-                  >
-                    Delete (حذف)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPropsDialog(`نام: ${target.name} · نوع: ${target.kind}`);
-                      setCtxMenu(null);
-                    }}
-                    className="block w-full rounded-lg px-2.5 py-1.5 text-right hover:bg-sky-50"
-                  >
-                    Properties
-                  </button>
+                  <button type="button" onClick={() => openAppWindow(target.kind === 'folder' ? 'explorer' : target.kind)} className="block w-full rounded px-2 py-1 text-right font-bold hover:bg-sky-50">Open</button>
+                  <button type="button" onClick={() => { setRenameCustomDraft(target.name); setRenamingCustomId(target.id); setCtxMenu(null); }} className="block w-full rounded px-2 py-1 text-right hover:bg-sky-50">Rename</button>
+                  <button type="button" onClick={() => { setClipboardCustom(target); setCtxMenu(null); }} className="block w-full rounded px-2 py-1 text-right hover:bg-sky-50">Copy</button>
+                  <button type="button" onClick={() => { setCustomIcons((p) => p.filter((i) => i.id !== target.id)); setCtxMenu(null); }} className="block w-full rounded px-2 py-1 text-right text-rose-600 hover:bg-rose-50">Delete</button>
+                  <button type="button" onClick={() => { setPropsDialog(`نام: ${target.name} · نوع: ${target.kind}`); setCtxMenu(null); }} className="block w-full rounded px-2 py-1 text-right hover:bg-sky-50">Properties</button>
                 </>
               );
             })()}
           </div>
         )}
 
-        {/* Evaluation Result Modal */}
-        {showEvalModal && evalResult && (
-          <div className="fixed inset-0 z-[98] flex items-center justify-center bg-black/60 p-4" onClick={(e) => e.stopPropagation()}>
-            <div dir="rtl" className="w-full max-w-md space-y-3 rounded-2xl bg-white p-5 text-slate-900 shadow-2xl dark:bg-slate-900 dark:text-slate-100">
-              <div className="flex items-center justify-between">
-                <h3 className={`text-sm font-extrabold ${evalResult.passed ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>
-                  {evalResult.passed
-                    ? `🎉 قبولی! امتیاز: ${toPersianDigits(evalResult.scorePercent)}٪`
-                    : `⚠️ نیاز به تکمیل (${toPersianDigits(evalResult.scorePercent)}٪)`}
-                </h3>
-                <button type="button" onClick={() => setShowEvalModal(false)} className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800">
-                  <X className="h-4 w-4" />
+        {/* Rename Custom Icon Dialog */}
+        {renamingCustomId && (
+          <div className="absolute inset-0 z-[96] flex items-center justify-center bg-black/50 p-4" onClick={(e) => e.stopPropagation()}>
+            <div dir="rtl" className="w-64 space-y-2 rounded-xl bg-white p-3 text-xs text-slate-900 shadow-2xl">
+              <div className="font-bold">تغییر نام (Rename)</div>
+              <input type="text" value={renameCustomDraft} onChange={(e) => setRenameCustomDraft(e.target.value)} className="w-full rounded border border-slate-300 px-2 py-1" autoFocus />
+              <div className="flex justify-end gap-1.5">
+                <button type="button" onClick={() => setRenamingCustomId(null)} className="rounded border px-2 py-1">انصراف</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (renameCustomDraft.trim()) setCustomIcons((p) => p.map((i) => (i.id === renamingCustomId ? { ...i, name: renameCustomDraft.trim() } : i)));
+                    setRenamingCustomId(null);
+                  }}
+                  className="rounded bg-sky-700 px-2.5 py-1 font-bold text-white"
+                >
+                  تأیید
                 </button>
               </div>
-              <div className="max-h-60 space-y-2 overflow-y-auto">
+            </div>
+          </div>
+        )}
+
+        {/* Properties Dialog */}
+        {propsDialog && (
+          <div className="absolute inset-0 z-[96] flex items-center justify-center bg-black/50 p-4" onClick={(e) => e.stopPropagation()}>
+            <div dir="rtl" className="w-64 space-y-2 rounded-xl bg-white p-3 text-xs text-slate-900 shadow-2xl">
+              <div className="font-bold">Properties</div>
+              <div>{propsDialog}</div>
+              <button type="button" onClick={() => setPropsDialog(null)} className="w-full rounded bg-sky-700 py-1 font-bold text-white">بستن</button>
+            </div>
+          </div>
+        )}
+
+        {/* Evaluation Modal */}
+        {showEvalModal && evalResult && (
+          <div className="absolute inset-0 z-[98] flex items-center justify-center bg-black/60 p-3" onClick={(e) => e.stopPropagation()}>
+            <div dir="rtl" className="w-full max-w-md space-y-2.5 rounded-2xl bg-white p-4 text-slate-900 shadow-2xl dark:bg-slate-900 dark:text-slate-100">
+              <div className="flex items-center justify-between">
+                <h3 className={`text-sm font-extrabold ${evalResult.passed ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  {evalResult.passed ? `🎉 قبولی! امتیاز: ${toPersianDigits(evalResult.scorePercent)}٪` : `⚠️ نیاز به تکمیل (${toPersianDigits(evalResult.scorePercent)}٪)`}
+                </h3>
+                <button type="button" onClick={() => setShowEvalModal(false)}><X className="h-4 w-4" /></button>
+              </div>
+              <div className="max-h-48 space-y-1.5 overflow-y-auto text-xs">
                 {evalResult.checks.map((c, idx) => (
-                  <div key={idx} className="flex items-start gap-2 text-xs">
+                  <div key={idx} className="flex items-start gap-1.5">
                     {c.passed ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />}
-                    <div>
-                      <span className="font-bold">{c.label}: </span>
-                      <span className="text-slate-600 dark:text-slate-300">{c.detail}</span>
-                    </div>
+                    <div><span className="font-bold">{c.label}: </span><span>{c.detail}</span></div>
                   </div>
                 ))}
               </div>
               {recordedSuccess && evalResult.passed && simulatorContext && simulatorContext.source !== 'free' && (
-                <div className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
+                <div className="rounded bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800">
                   ✅ امتیاز و تیک قبولی در کارنامه اصلی و حافظه localStorage ثبت شد.
                 </div>
               )}
-              <div className="flex flex-wrap justify-end gap-2 pt-1">
-                <button type="button" onClick={() => setShowEvalModal(false)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold dark:border-slate-700">
-                  ادامه کار در شبیه‌ساز
-                </button>
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setShowEvalModal(false)} className="rounded border px-3 py-1 text-xs">ادامه کار</button>
                 {recordedSuccess && evalResult.passed && (
-                  <button type="button" onClick={handleExitLab} className="rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white">
-                    بازگشت به برنامه اصلی
-                  </button>
+                  <button type="button" onClick={handleExitLab} className="rounded bg-emerald-700 px-3 py-1 text-xs font-bold text-white">بازگشت به برنامه</button>
                 )}
               </div>
             </div>
           </div>
+        )}
+
+        {/* Virtual Mouse Pointer & Touchpad */}
+        {mouseActive && (
+          <>
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              style={{ left: cursorPos.x, top: cursorPos.y }}
+              className="pointer-events-none absolute z-[9999] drop-shadow"
+            >
+              <path d="M4 2L20 12L12.5 13.5L9.5 21L4 2Z" fill="#fff" stroke="#0f172a" strokeWidth="1.6" />
+            </svg>
+            <div
+              dir="rtl"
+              onClick={(e) => e.stopPropagation()}
+              className="absolute bottom-2 right-2 z-[93] w-40 rounded-xl border border-white/25 bg-slate-900/90 p-1.5 text-white shadow-2xl"
+            >
+              <div className="mb-1 flex items-center justify-between text-[9px] font-bold text-sky-300">
+                <span>🖱️ تاچ‌پد</span>
+                <button type="button" onClick={() => setMouseActive(false)}>✕</button>
+              </div>
+              <div
+                onTouchStart={(e) => {
+                  const t = e.touches[0];
+                  if (t) touchLastRef.current = { x: t.clientX, y: t.clientY };
+                }}
+                onTouchMove={handleTouchpadMove}
+                onTouchEnd={() => (touchLastRef.current = null)}
+                onPointerDown={(e) => { touchLastRef.current = { x: e.clientX, y: e.clientY }; }}
+                onPointerMove={(e) => { if (e.buttons === 1) handleTouchpadMove(e); }}
+                onPointerUp={() => (touchLastRef.current = null)}
+                className="flex h-16 touch-none items-center justify-center rounded border border-white/20 bg-white/10 text-[9px] text-slate-300"
+              >
+                لمس و حرکت
+              </div>
+              <div className="mt-1 grid grid-cols-2 gap-1">
+                <button type="button" onClick={() => fireVirtualClick('left')} className="rounded bg-sky-600 py-0.5 text-[9px] font-bold">کلیک چپ</button>
+                <button type="button" onClick={() => fireVirtualClick('right')} className="rounded bg-slate-700 py-0.5 text-[9px] font-bold">کلیک راست</button>
+              </div>
+            </div>
+          </>
         )}
       </div>
 
@@ -834,123 +922,53 @@ export const ComputerLabView: React.FC = () => {
         <div
           dir="rtl"
           onClick={(e) => e.stopPropagation()}
-          className="fixed bottom-12 left-2 z-[85] w-80 max-w-[94vw] rounded-2xl border border-white/20 bg-slate-900/95 p-4 text-white shadow-2xl backdrop-blur-xl"
+          className="absolute bottom-9 left-2 z-[95] w-72 rounded-xl border border-white/20 bg-slate-900/95 p-3 text-white shadow-2xl backdrop-blur-xl"
         >
-          <div className="relative mb-3">
-            <Search className="pointer-events-none absolute right-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+          <div className="relative mb-2">
+            <Search className="pointer-events-none absolute right-2 top-1.5 h-3.5 w-3.5 text-slate-400" />
             <input
               type="text"
               value={startSearch}
               onChange={(e) => setStartSearch(e.target.value)}
               placeholder="جستجو در برنامه‌ها..."
-              className="w-full rounded-lg border border-white/15 bg-white/10 py-1.5 pr-8 pl-2 text-xs text-white placeholder:text-slate-400 focus:outline-none"
+              className="w-full rounded border border-white/15 bg-white/10 py-1 pr-7 pl-2 text-[11px] text-white"
             />
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-3 gap-1.5">
             {filteredStartApps.map((appId) => (
-              <button
-                key={appId}
-                type="button"
-                onClick={() => openAppWindow(appId)}
-                className="flex flex-col items-center gap-1 rounded-xl p-2 text-center hover:bg-white/10"
-              >
-                <div className={`flex h-9 w-9 items-center justify-center rounded-lg ${APP_META[appId].iconBg}`}>
-                  {renderAppIcon(appId, 'h-5 w-5')}
-                </div>
-                <span className="truncate text-[10px]">{APP_META[appId].label}</span>
+              <button key={appId} type="button" onClick={() => openAppWindow(appId)} className="flex flex-col items-center gap-0.5 rounded-lg p-1.5 hover:bg-white/10">
+                <div className={`flex h-8 w-8 items-center justify-center rounded-lg ${APP_META[appId].iconBg}`}>{renderAppIcon(appId, 'h-4 w-4')}</div>
+                <span className="truncate text-[9px]">{APP_META[appId].label}</span>
               </button>
             ))}
           </div>
-          <div className="mt-3 flex items-center justify-between border-t border-white/15 pt-2.5">
-            <span className="text-[11px] font-semibold text-slate-300">
-              {activeProfile?.name || 'مهارت‌جو'}
-            </span>
-            <button
-              type="button"
-              onClick={handleExitLab}
-              className="rounded-lg bg-rose-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-rose-500"
-            >
-              خروج از شبیه‌ساز
-            </button>
+          <div className="mt-2 flex items-center justify-between border-t border-white/15 pt-2">
+            <span className="text-[10px] text-slate-300">{activeProfile?.name || 'مهارت‌جو'}</span>
+            <button type="button" onClick={handleExitLab} className="rounded bg-rose-600 px-2.5 py-0.5 text-[10px] font-bold">خروج از شبیه‌ساز</button>
           </div>
         </div>
       )}
 
-      {/* ==================== VIRTUAL MOUSE & TOUCHPAD ==================== */}
-      {mouseActive && (
-        <>
-          {/* Virtual Arrow Pointer */}
-          <svg
-            width="22"
-            height="22"
-            viewBox="0 0 24 24"
-            style={{ left: cursorPos.x, top: cursorPos.y }}
-            className="pointer-events-none fixed z-[9999] drop-shadow-md"
-          >
-            <path d="M4 2L20 12L12.5 13.5L9.5 21L4 2Z" fill="#ffffff" stroke="#0f172a" strokeWidth="1.6" />
-          </svg>
-
-          {/* Compact Touchpad Widget */}
-          <div
-            dir="rtl"
-            onClick={(e) => e.stopPropagation()}
-            className="fixed bottom-13 right-2 z-[90] w-44 rounded-xl border border-white/25 bg-slate-900/90 p-2 text-white shadow-2xl backdrop-blur"
-          >
-            <div className="mb-1 flex items-center justify-between text-[10px] font-bold text-sky-300">
-              <span>🖱️ تاچ‌پد مجازی</span>
-              <button type="button" onClick={() => setMouseActive(false)} className="text-slate-300 hover:text-white">✕</button>
-            </div>
-            <div
-              onTouchStart={(e) => {
-                const t = e.touches[0];
-                if (t) touchLastRef.current = { x: t.clientX, y: t.clientY };
-              }}
-              onTouchMove={handleTouchpadMove}
-              onTouchEnd={() => (touchLastRef.current = null)}
-              onPointerDown={(e) => {
-                touchLastRef.current = { x: e.clientX, y: e.clientY };
-              }}
-              onPointerMove={(e) => {
-                if (e.buttons === 1) handleTouchpadMove(e);
-              }}
-              onPointerUp={() => (touchLastRef.current = null)}
-              className="flex h-20 touch-none items-center justify-center rounded-lg border border-white/20 bg-white/10 text-[10px] text-slate-300"
-            >
-              انگشت را بکشید
-            </div>
-            <div className="mt-1.5 grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => fireVirtualClick('left')}
-                className="rounded-lg bg-sky-600 py-1 text-[10px] font-bold hover:bg-sky-500"
-              >
-                کلیک چپ
-              </button>
-              <button
-                type="button"
-                onClick={() => fireVirtualClick('right')}
-                className="rounded-lg bg-slate-700 py-1 text-[10px] font-bold hover:bg-slate-600"
-              >
-                کلیک راست
-              </button>
-            </div>
-          </div>
-        </>
+      {/* ==================== ON-SCREEN LAPTOP KEYBOARD ==================== */}
+      {keyboardOpen && (
+        <LaptopKeyboard
+          lang={sysLang}
+          onToggleLang={() => setSysLang((l) => (l === 'FA' ? 'EN' : 'FA'))}
+          getTarget={() => lastFocusedInputRef.current}
+          onClose={() => setKeyboardOpen(false)}
+        />
       )}
 
-      {/* ==================== WINDOWS TASKBAR ==================== */}
+      {/* ==================== WINDOWS 11 TASKBAR ==================== */}
       <div
         dir="ltr"
         onClick={(e) => e.stopPropagation()}
-        className="z-[80] flex h-11 shrink-0 items-center justify-between gap-2 border-t border-white/15 bg-slate-950/90 px-2 backdrop-blur-xl"
+        className="z-[80] flex h-9 shrink-0 items-center justify-between gap-2 border-t border-white/15 bg-slate-950/95 px-2 text-[10px]"
       >
-        {/* Start Button */}
         <button
           type="button"
           onClick={() => setStartMenuOpen((v) => !v)}
-          className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition ${
-            startMenuOpen ? 'bg-white/25' : 'hover:bg-white/15'
-          }`}
+          className={`inline-flex h-7 items-center gap-1.5 rounded px-2 font-bold ${startMenuOpen ? 'bg-white/25' : 'hover:bg-white/15'}`}
         >
           <span className="grid grid-cols-2 gap-0.5">
             <span className="h-1.5 w-1.5 bg-sky-400" />
@@ -958,22 +976,17 @@ export const ComputerLabView: React.FC = () => {
             <span className="h-1.5 w-1.5 bg-sky-400" />
             <span className="h-1.5 w-1.5 bg-sky-400" />
           </span>
-          <span className="hidden sm:inline">Start</span>
+          <span>Start</span>
         </button>
 
-        {/* Center Open Apps */}
-        <div className="flex flex-1 items-center justify-center gap-1.5 overflow-x-auto">
+        <div className="flex flex-1 items-center justify-center gap-1 overflow-x-auto">
           {windows.map((w) => (
             <button
               key={w.id}
               type="button"
-              onClick={() =>
-                w.minimized ? bringToFront(w.id) : setWindows((p) => p.map((x) => (x.id === w.id ? { ...x, minimized: true } : x)))
-              }
+              onClick={() => (w.minimized ? bringToFront(w.id) : setWindows((p) => p.map((x) => (x.id === w.id ? { ...x, minimized: true } : x))))}
+              className={`relative flex h-7 items-center gap-1 rounded px-2 ${w.minimized ? 'bg-white/5 opacity-70' : 'bg-white/20'}`}
               title={w.title}
-              className={`relative flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs transition ${
-                w.minimized ? 'bg-white/5 opacity-70' : 'bg-white/20'
-              }`}
             >
               {renderAppIcon(w.id, 'h-4 w-4')}
               <span className={`absolute bottom-0.5 left-1/2 h-0.5 -translate-x-1/2 rounded-full ${w.minimized ? 'w-1.5 bg-slate-400' : 'w-4 bg-sky-400'}`} />
@@ -981,26 +994,24 @@ export const ComputerLabView: React.FC = () => {
           ))}
         </div>
 
-        {/* Right System Tray */}
-        <div className="flex shrink-0 items-center gap-2 text-[10px] text-slate-200">
+        <div className="flex shrink-0 items-center gap-2 text-slate-200">
           <button
             type="button"
             onClick={() => setSysLang((l) => (l === 'FA' ? 'EN' : 'FA'))}
-            className="rounded px-1.5 py-0.5 font-bold hover:bg-white/15"
-            title="تغییر زبان صفحه‌کلید"
+            className={`rounded px-1.5 py-0.5 font-bold transition ${
+              sysLang === 'FA' ? 'bg-sky-700 text-white' : 'bg-amber-600 text-white'
+            }`}
+            title="تغییر زبان تایپ کل لپ‌تاپ (Alt+Shift)"
           >
             {sysLang}
           </button>
-          <Wifi className="hidden h-3.5 w-3.5 sm:block" />
-          <Volume2 className="hidden h-3.5 w-3.5 sm:block" />
-          <div className="flex flex-col items-end leading-tight tabular-nums">
+          <Wifi className="h-3.5 w-3.5" />
+          <Volume2 className="h-3.5 w-3.5" />
+          <div className="flex flex-col items-end leading-none tabular-nums">
             <span className="font-bold">{clockText}</span>
-            <span className="text-[9px] text-slate-400">{dateText}</span>
+            <span className="text-[8px] text-slate-400">{dateText}</span>
           </div>
-          <Maximize2
-            className="hidden h-3 w-3 cursor-pointer text-slate-400 hover:text-white md:block"
-            onClick={() => void handleToggleLandscapeFullscreen()}
-          />
+          <Maximize2 className="h-3 w-3 cursor-pointer text-slate-400 hover:text-white" onClick={() => setWindows((p) => p.map((w) => ({ ...w, maximized: !w.maximized })))} />
         </div>
       </div>
     </div>

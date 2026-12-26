@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ClipboardPaste,
   Copy,
+  FileArchive,
   FileText,
   Folder,
   FolderPlus,
@@ -28,6 +29,7 @@ interface VFileItem {
 
 const INITIAL_ITEMS: VFileItem[] = [
   { id: 'f-docs', name: 'Documents', type: 'folder', parentId: null, sizeKB: 0 },
+  { id: 'f-dl', name: 'Downloads', type: 'folder', parentId: null, sizeKB: 0 },
   { id: 'f-icdl', name: 'ICDL_Practice', type: 'folder', parentId: null, sizeKB: 0 },
   { id: 'f-pics', name: 'Pictures', type: 'folder', parentId: null, sizeKB: 0 },
   { id: 'd-1', name: 'Report', type: 'file', ext: '.docx', parentId: null, sizeKB: 48 },
@@ -132,6 +134,62 @@ export const WindowsSim: React.FC<{
     logAction('folder_created');
     setStatusMsg(`پوشه «${name}» ساخته شد.`);
   };
+
+  const handleCompressZip = () => {
+    if (!selectedItem || viewingTrash) return;
+    const zipItem: VFileItem = {
+      id: `zip_${Date.now()}`,
+      name: selectedItem.name,
+      type: 'file',
+      ext: '.zip',
+      parentId: currentFolderId,
+      sizeKB: Math.max(12, Math.round(selectedItem.sizeKB * 0.6) || 24),
+    };
+    setItems((prev) => [zipItem, ...prev]);
+    setSelectedId(zipItem.id);
+    setExtensionChanged(true);
+    logAction('compressed_zip');
+    setStatusMsg(`فایل فشرده «${zipItem.name}.zip» ایجاد شد.`);
+  };
+
+  // Respond to laptop keyboard shortcuts (F2, Ctrl+C, Ctrl+X, Ctrl+V, Delete)
+  useEffect(() => {
+    const onShortcut = (ev: Event) => {
+      const shortcut = (ev as CustomEvent<{ shortcut?: string }>).detail?.shortcut;
+      if (!shortcut) return;
+      if (shortcut === 'F2' && selectedItem && !viewingTrash) {
+        setRenamingId(selectedItem.id);
+        setRenameDraft(selectedItem.name);
+      } else if (shortcut === 'Ctrl+C' && selectedItem && !viewingTrash) {
+        setClipboard({ mode: 'copy', itemId: selectedItem.id });
+        setStatusMsg(`«${selectedItem.name}» کپی شد.`);
+      } else if (shortcut === 'Ctrl+X' && selectedItem && !viewingTrash) {
+        setClipboard({ mode: 'cut', itemId: selectedItem.id });
+        setStatusMsg(`«${selectedItem.name}» آماده انتقال است.`);
+      } else if (shortcut === 'Ctrl+V' && clipboard && !viewingTrash) {
+        const src = items.find((i) => i.id === clipboard.itemId);
+        if (!src) return;
+        if (clipboard.mode === 'copy') {
+          const cloned: VFileItem = { ...src, id: `cp_${Date.now()}`, name: `${src.name}_Copy`, parentId: currentFolderId, inTrash: false };
+          setItems((p) => [cloned, ...p]);
+          setItemsCopied((c) => c + 1);
+          logAction('copied');
+        } else {
+          setItems((p) => p.map((it) => (it.id === src.id ? { ...it, parentId: currentFolderId } : it)));
+          setItemsMoved((c) => c + 1);
+          logAction('moved');
+          setClipboard(null);
+        }
+      } else if (shortcut === 'Delete' && selectedItem && !viewingTrash) {
+        setItems((p) => p.map((it) => (it.id === selectedItem.id ? { ...it, inTrash: true } : it)));
+        setItemsDeleted((c) => c + 1);
+        logAction('deleted');
+        setSelectedId(null);
+      }
+    };
+    window.addEventListener('icdl-sim-shortcut', onShortcut);
+    return () => window.removeEventListener('icdl-sim-shortcut', onShortcut);
+  }, [selectedItem, viewingTrash, clipboard, items, currentFolderId]);
 
   if (activeApp === 'settings') {
     return (
@@ -339,6 +397,16 @@ export const WindowsSim: React.FC<{
             <span>Restore</span>
           </button>
         )}
+        <button
+          type="button"
+          disabled={!selectedItem || viewingTrash}
+          onClick={handleCompressZip}
+          className="inline-flex items-center gap-1 rounded border border-indigo-300 bg-indigo-50 px-2 py-1 text-indigo-800 disabled:opacity-40 dark:border-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-200"
+          title="Send to > Compressed (zipped) folder"
+        >
+          <FileArchive className="h-3.5 w-3.5" />
+          <span>Zip</span>
+        </button>
         <button
           type="button"
           disabled={!selectedItem}
