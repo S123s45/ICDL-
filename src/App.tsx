@@ -24,6 +24,7 @@ import {
   WifiOff,
   Wrench,
   X,
+  XCircle,
 } from 'lucide-react';
 import { AdminPanelView } from './components/AdminPanelView';
 import { AnswerKeysView, FinalExamView } from './components/AnswerKeysAndFinalExam';
@@ -517,6 +518,19 @@ const AppShell: React.FC = () => {
                       </button>
                     );
                   })}
+                  {grp.key === 'account' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerOpen(false);
+                        setExitConfirmOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-right text-base font-bold text-red-600 transition hover:bg-red-50 whitespace-nowrap dark:text-red-400 dark:hover:bg-red-950/40"
+                    >
+                      <XCircle className="h-5 w-5 shrink-0 text-red-600 dark:text-red-400" />
+                      <span className="truncate">خروج از برنامه</span>
+                    </button>
+                  )}
                 </nav>
               </div>
             );
@@ -548,18 +562,6 @@ const AppShell: React.FC = () => {
           </div>
           <div className="px-1">
             <PWAInstallButton variant="compact" />
-          </div>
-          <div className="px-1 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setDrawerOpen(false);
-                setExitConfirmOpen(true);
-              }}
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-100 dark:border-rose-800/80 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/70"
-            >
-              <span>🚪 خروج از برنامه</span>
-            </button>
           </div>
         </div>
       </div>

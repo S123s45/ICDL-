@@ -194,6 +194,8 @@ export const LessonsView: React.FC = () => {
   const isActiveVideoCached = Boolean(
     activeVideoObj &&
       ((activeVideoObj.fileBlobId && vaultFileIds.has(activeVideoObj.fileBlobId)) ||
+        (activeVideoObj.aparatOffline?.blobId && vaultFileIds.has(activeVideoObj.aparatOffline.blobId)) ||
+        (activeVideoObj.youtubeOffline?.blobId && vaultFileIds.has(activeVideoObj.youtubeOffline.blobId)) ||
         vaultFileIds.has(`vid_cache_${activeVideoObj.id}`) ||
         vaultFileIds.has(`vid_cache_${activeVideoObj.id}_aparat`) ||
         vaultFileIds.has(`vid_cache_${activeVideoObj.id}_youtube`))

@@ -25,6 +25,7 @@ import { useApp } from '../context/AppContext';
 import { useAppUpdater } from '../hooks/useAppUpdater';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { downloadTextFile } from '../services/fileVault';
+import { downloadStandaloneIndexHtml } from '../services/htmlExporter';
 import {
   AVATAR_PRESETS,
   FEMALE_AVATAR_PRESETS,
@@ -64,6 +65,8 @@ export const SettingsAndGuideView: React.FC = () => {
   const [contentUpdateMessage, setContentUpdateMessage] = useState('');
   const [contentUpdateOk, setContentUpdateOk] = useState<boolean | null>(null);
   const [installingPackage, setInstallingPackage] = useState(false);
+  const [downloadingDesktop, setDownloadingDesktop] = useState(false);
+  const [desktopDownloadMsg, setDesktopDownloadMsg] = useState('');
 
   useEffect(() => {
     setNameInput(activeProfile?.name || '');
@@ -702,23 +705,6 @@ export const SettingsAndGuideView: React.FC = () => {
                 </div>
               </div>
 
-              {cachedRemoteHtmlMeta && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/60 px-4 py-2.5 text-xs text-indigo-950 dark:border-indigo-900/70 dark:bg-indigo-950/30 dark:text-indigo-200">
-                  <span>
-                    {isRemoteShellActive
-                      ? `نسخه پویای ابری${cachedRemoteHtmlMeta.version ? ` (${toPersianDigits(cachedRemoteHtmlMeta.version)})` : ''} فعال و در حافظه آفلاین ذخیره است.`
-                      : `نسخه پویای ابری${cachedRemoteHtmlMeta.version ? ` (${toPersianDigits(cachedRemoteHtmlMeta.version)})` : ''} در حافظه آفلاین ذخیره شده است.`}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void rollbackRemoteHtml()}
-                    className="rounded-lg border border-indigo-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-800 transition hover:bg-indigo-100 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950"
-                  >
-                    بازگشت به نسخه داخلی
-                  </button>
-                </div>
-              )}
-
               {statusMessage && (
                 <div
                   className={`rounded-lg border px-4 py-2.5 text-xs font-medium ${
@@ -758,6 +744,57 @@ export const SettingsAndGuideView: React.FC = () => {
                     )
                   )}
                 </ul>
+              </div>
+            </section>
+
+            <section className="space-y-4 rounded-xl border border-sky-200 bg-sky-50/40 p-5 sm:p-6 dark:border-sky-900/60 dark:bg-sky-950/20">
+              <div className="space-y-1">
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                  💻 نسخه دسکتاپ (کامپیوتر و لپ‌تاپ)
+                </h2>
+                <p className="text-xs leading-6 text-slate-600 dark:text-slate-400">
+                  بدون نیاز به کپی یا تایپ لینک، کل برنامه را به صورت یک فایل مستقل دانلود کنید و با دو بار کلیک روی آن، به شکل کامل و آفلاین روی کامپیوتر یا لپ‌تاپ اجرا نمایید.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={downloadingDesktop}
+                onClick={async () => {
+                  setDownloadingDesktop(true);
+                  setDesktopDownloadMsg('');
+                  try {
+                    const res = await downloadStandaloneIndexHtml('ICDL-Academy-Desktop.html');
+                    const mb = (res.byteSize / (1024 * 1024)).toFixed(1);
+                    setDesktopDownloadMsg(
+                      `✅ فایل مستقل دسکتاپ (${res.fileName} - ${toPersianDigits(mb)} مگابایت) دانلود شد. روی آن دو بار کلیک کنید تا آفلاین اجرا شود.`
+                    );
+                  } catch {
+                    setDesktopDownloadMsg('دانلود فایل دسکتاپ با خطا مواجه شد. لطفاً دوباره تلاش کنید.');
+                  } finally {
+                    setDownloadingDesktop(false);
+                  }
+                }}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-sky-700 px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm transition hover:bg-sky-800 disabled:opacity-60"
+              >
+                <Download className="h-4 w-4 shrink-0" />
+                <span>
+                  {downloadingDesktop
+                    ? 'در حال آماده‌سازی و دانلود فایل دسکتاپ...'
+                    : '⬇️ دانلود مستقیم فایل دسکتاپ (اجرای آفلاین در کامپیوتر)'}
+                </span>
+              </button>
+
+              {desktopDownloadMsg && (
+                <p className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                  {desktopDownloadMsg}
+                </p>
+              )}
+
+              <div className="rounded-lg border border-sky-200/80 bg-white/80 p-3.5 text-xs leading-6 text-slate-700 dark:border-sky-900/60 dark:bg-slate-900/70 dark:text-slate-300">
+                برای هماهنگ کردن پیشرفت دروس و کارنامه بین گوشی و کامپیوتر، کافی است از منوی{' '}
+                <strong>کارنامه، گواهی و بازیابی</strong> دکمه <strong>پشتیبان‌گیری</strong> را بزنید و فایل را در دستگاه دیگر{' '}
+                <strong>بازیابی</strong> کنید.
               </div>
             </section>
 

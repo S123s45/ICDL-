@@ -40,7 +40,14 @@ import {
   LearnerSyncStatus,
   subscribeLearnerSyncStatus,
 } from '../services/learnerRegistry';
-import { downloadTextFile, downloadVaultFile, listAllVaultFiles, saveFileToVault } from '../services/fileVault';
+import {
+  deleteVaultFile,
+  downloadTextFile,
+  downloadVaultFile,
+  listAllVaultFiles,
+  saveFileToVault,
+  saveFileToVaultWithId,
+} from '../services/fileVault';
 import { buildAndDownloadQuickJsonUpdate, buildAndDownloadUpdatedAppHtml } from '../services/htmlExporter';
 import {
   getMergedMcqBank,
@@ -260,7 +267,10 @@ export const AdminPanelView: React.FC = () => {
   const [addingVideoToLesson, setAddingVideoToLesson] = useState(false);
   const [uploadingVideo, setUploadingVideo] = useState(false);
   const [videoBankFilterMod, setVideoBankFilterMod] = useState<SkillModuleId | 'all'>('all');
-  const [quickUploadingVideoId, setQuickUploadingVideoId] = useState<string | null>(null);
+  const [quickUploadingSlot, setQuickUploadingSlot] = useState<{
+    videoId: string;
+    slot: 'aparat' | 'youtube';
+  } | null>(null);
   const [confirmDeleteVideoId, setConfirmDeleteVideoId] = useState<string | null>(null);
 
   // New MCQ state
@@ -865,23 +875,62 @@ export const AdminPanelView: React.FC = () => {
     notify(`فایل زیرنویس «${file.name}» برای ذخیره آفلاین آماده شد.`, 'success');
   };
 
-  const handleQuickUploadMp4ForVideo = async (vid: VideoResource, file: File | null) => {
+  const handleQuickUploadMp4ForVideoSlot = async (
+    vid: VideoResource,
+    slot: 'aparat' | 'youtube',
+    file: File | null
+  ) => {
     if (!file) return;
-    setQuickUploadingVideoId(vid.id);
+    const slotKey = slot === 'aparat' ? `vid_cache_${vid.id}_aparat` : `vid_cache_${vid.id}_youtube`;
+    const slotLabel = slot === 'aparat' ? 'آپارات' : 'یوتیوب';
+    setQuickUploadingSlot({ videoId: vid.id, slot });
     try {
-      const saved = await saveFileToVault(file);
+      const saved = await saveFileToVaultWithId(slotKey, file);
+      const offlineMeta = {
+        blobId: saved.id,
+        fileName: file.name,
+        updatedAt: new Date().toISOString(),
+      };
       upsertVideo({
         ...vid,
-        fileBlobId: saved.id,
+        ...(slot === 'aparat' ? { aparatOffline: offlineMeta } : { youtubeOffline: offlineMeta }),
         isEmbeddableVideo: true,
         isUserAdded: true,
       });
-      setModalVideoSavedMessage('تغییرات با موفقیت ذخیره شد');
+      setModalVideoSavedMessage(`نسخه آفلاین ${slotLabel} با موفقیت ذخیره شد`);
       setRefreshTick((t) => t + 1);
-      notify(`فایل MP4 «${file.name}» با موفقیت جایگزین و در حافظه آفلاین ذخیره شد.`, 'success');
+      notify(
+        `فایل MP4 نسخه ${slotLabel} («${file.name}») به‌صورت مستقل در حافظه آفلاین ذخیره شد (بدون تغییر نسخه دیگر).`,
+        'success'
+      );
     } finally {
-      setQuickUploadingVideoId(null);
+      setQuickUploadingSlot(null);
     }
+  };
+
+  const handleDeleteOfflineMp4Slot = async (
+    vid: VideoResource,
+    slot: 'aparat' | 'youtube'
+  ) => {
+    const slotKey =
+      slot === 'aparat'
+        ? vid.aparatOffline?.blobId || `vid_cache_${vid.id}_aparat`
+        : vid.youtubeOffline?.blobId || `vid_cache_${vid.id}_youtube`;
+    const slotLabel = slot === 'aparat' ? 'آپارات' : 'یوتیوب';
+    try {
+      await deleteVaultFile(slotKey);
+    } catch {
+      // ignore missing blob
+    }
+    const nextVideo: VideoResource = { ...vid };
+    if (slot === 'aparat') {
+      delete nextVideo.aparatOffline;
+    } else {
+      delete nextVideo.youtubeOffline;
+    }
+    upsertVideo(nextVideo);
+    setRefreshTick((t) => t + 1);
+    notify(`فایل آفلاین نسخه ${slotLabel} حذف شد (نسخه دیگر دست‌نخورده باقی ماند).`, 'info');
   };
 
   const handleExportAllVideoLinksTxt = () => {
@@ -1954,87 +2003,6 @@ export const AdminPanelView: React.FC = () => {
                 )}
               </div>
 
-              {/* کنترل آپدیت کلی ظاهر و ساختار برنامه (Remote HTML Update) */}
-              <div className="space-y-3 rounded-xl border border-indigo-300 bg-indigo-50/40 p-4 dark:border-indigo-800 dark:bg-indigo-950/20">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-extrabold text-indigo-950 dark:text-indigo-200">
-                    بارگذاری و جایگزینی زنده کد نسخه جدید (Remote HTML Update)
-                  </div>
-                  {content.config.remoteHtmlUrl && (
-                    <span className="rounded-md bg-indigo-100 px-2 py-0.5 text-[11px] font-medium text-indigo-900 dark:bg-indigo-900/60 dark:text-indigo-200">
-                      فعال روی سرور
-                    </span>
-                  )}
-                </div>
-
-                <div>
-                  <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                    <Link2 className="h-3.5 w-3.5 text-indigo-700 dark:text-indigo-400" />
-                    <span>لینک مستقیم نسخه جدید (index.html) برای آپدیت کلی ظاهر و ساختار</span>
-                  </label>
-                  <input
-                    type="url"
-                    dir="ltr"
-                    value={remoteHtmlUrlInput}
-                    onChange={(e) => setRemoteHtmlUrlInput(e.target.value)}
-                    placeholder="https://your-host.com/index.html"
-                    className="font-mono-code w-full rounded-lg border border-indigo-200 bg-white px-3 py-2.5 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none dark:border-indigo-800 dark:bg-slate-950 dark:text-white"
-                  />
-                  <p className="mt-1.5 text-[11px] leading-5 text-slate-600 dark:text-slate-400">
-                    آدرس مستقیم فایل HTML خودکفا (HTTPS) را قرار دهید. با ثبت این لینک در JSONBin.io، گوشی مهارت‌جویان در زمان اتصال به اینترنت کد نسخه جدید را دریافت، در حافظه آفلاین (IndexedDB / LocalStorage) ذخیره و بدون پاک شدن سوابق و پیشرفت‌ها جایگزین می‌کند.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handlePublishRemoteHtmlUpdate()}
-                    disabled={publishingRemoteHtml || publishingToCloud || buildingQuickJson || buildingUpdatedHtml}
-                    className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-700 px-5 py-2.5 text-xs sm:text-sm font-extrabold text-white shadow-sm transition hover:bg-indigo-800 disabled:opacity-60"
-                  >
-                    {publishingRemoteHtml ? (
-                      <RefreshCw className="h-4 w-4 shrink-0 animate-spin" />
-                    ) : (
-                      <Rocket className="h-4 w-4 shrink-0" />
-                    )}
-                    <span>
-                      {publishingRemoteHtml
-                        ? 'در حال ارسال دستور آپدیت کلی به سرور...'
-                        : '🚀 ارسال دستور آپدیت کلی به مهارت‌جویان'}
-                    </span>
-                  </button>
-
-                  {content.config.remoteHtmlUrl && (
-                    <button
-                      type="button"
-                      onClick={() => void handlePublishRemoteHtmlUpdate('')}
-                      disabled={publishingRemoteHtml}
-                      className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-rose-300 bg-white px-4 py-2.5 text-xs font-bold text-rose-700 transition hover:bg-rose-50 disabled:opacity-60 dark:border-rose-800 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-rose-950/40"
-                    >
-                      <Trash2 className="h-4 w-4 shrink-0" />
-                      <span>غیرفعال‌سازی</span>
-                    </button>
-                  )}
-                </div>
-
-                {remoteHtmlPublishResult && (
-                  <div
-                    className={`rounded-xl border p-3.5 text-xs ${
-                      remoteHtmlPublishResult.ok
-                        ? 'border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
-                        : 'border-rose-300 bg-rose-50 text-rose-950 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200'
-                    }`}
-                  >
-                    <div className="font-bold">{remoteHtmlPublishResult.message}</div>
-                    {remoteHtmlPublishResult.remoteHtmlUrl && (
-                      <div className="mt-1 break-all font-mono-code text-[11px] text-emerald-800 dark:text-emerald-300" dir="ltr">
-                        {remoteHtmlPublishResult.remoteHtmlUrl}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
@@ -2766,7 +2734,14 @@ export const AdminPanelView: React.FC = () => {
                                 ) : (
                                   <div className="space-y-2.5">
                                     {lessonVideos.map((v, vIdx) => {
-                                      const isQuickUploading = quickUploadingVideoId === v.id;
+                                      const isUploadingAparat =
+                                        quickUploadingSlot?.videoId === v.id &&
+                                        quickUploadingSlot.slot === 'aparat';
+                                      const isUploadingYoutube =
+                                        quickUploadingSlot?.videoId === v.id &&
+                                        quickUploadingSlot.slot === 'youtube';
+                                      const hasAparatOffline = Boolean(v.aparatOffline?.blobId);
+                                      const hasYoutubeOffline = Boolean(v.youtubeOffline?.blobId);
                                       return (
                                         <div
                                           key={v.id}
@@ -2784,7 +2759,33 @@ export const AdminPanelView: React.FC = () => {
                                                 <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                                                   {v.provider}
                                                 </span>
-                                                {v.fileBlobId && (
+                                                {hasAparatOffline && (
+                                                  <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                                    <span>آپارات آفلاین ✓</span>
+                                                    <button
+                                                      type="button"
+                                                      title="حذف فقط فایل آفلاین آپارات"
+                                                      onClick={() => void handleDeleteOfflineMp4Slot(v, 'aparat')}
+                                                      className="rounded px-0.5 text-rose-600 hover:bg-rose-100 dark:text-rose-400"
+                                                    >
+                                                      ×
+                                                    </button>
+                                                  </span>
+                                                )}
+                                                {hasYoutubeOffline && (
+                                                  <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                                    <span>یوتیوب آفلاین ✓</span>
+                                                    <button
+                                                      type="button"
+                                                      title="حذف فقط فایل آفلاین یوتیوب"
+                                                      onClick={() => void handleDeleteOfflineMp4Slot(v, 'youtube')}
+                                                      className="rounded px-0.5 text-rose-600 hover:bg-rose-100 dark:text-rose-400"
+                                                    >
+                                                      ×
+                                                    </button>
+                                                  </span>
+                                                )}
+                                                {!hasAparatOffline && !hasYoutubeOffline && v.fileBlobId && (
                                                   <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                                                     MP4 آفلاین ذخیره شده ✓
                                                   </span>
@@ -2861,17 +2862,46 @@ export const AdminPanelView: React.FC = () => {
                                                 );
                                               })()}
 
-                                              <label className="inline-flex min-h-[32px] shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800">
+                                              <label className={`inline-flex min-h-[32px] shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white ${
+                                                hasAparatOffline ? 'bg-emerald-700 hover:bg-emerald-800' : 'bg-pink-700 hover:bg-pink-800'
+                                              }`}>
                                                 <Upload className="h-3.5 w-3.5" />
                                                 <span>
-                                                  {isQuickUploading ? 'در حال آپلود...' : '⬆️ آپلود MP4'}
+                                                  {isUploadingAparat
+                                                    ? 'در حال ذخیره آپارات...'
+                                                    : hasAparatOffline
+                                                      ? '✓ جایگزینی MP4 آپارات'
+                                                      : '⬆️ آپلود MP4 آپارات'}
                                                 </span>
                                                 <input
                                                   type="file"
                                                   accept="video/mp4,video/*"
-                                                  disabled={isQuickUploading}
+                                                  disabled={isUploadingAparat}
                                                   onChange={(e) => {
-                                                    void handleQuickUploadMp4ForVideo(v, e.target.files?.[0] || null);
+                                                    void handleQuickUploadMp4ForVideoSlot(v, 'aparat', e.target.files?.[0] || null);
+                                                    e.target.value = '';
+                                                  }}
+                                                  className="hidden"
+                                                />
+                                              </label>
+
+                                              <label className={`inline-flex min-h-[32px] shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white ${
+                                                hasYoutubeOffline ? 'bg-emerald-700 hover:bg-emerald-800' : 'bg-red-700 hover:bg-red-800'
+                                              }`}>
+                                                <Upload className="h-3.5 w-3.5" />
+                                                <span>
+                                                  {isUploadingYoutube
+                                                    ? 'در حال ذخیره یوتیوب...'
+                                                    : hasYoutubeOffline
+                                                      ? '✓ جایگزینی MP4 یوتیوب'
+                                                      : '⬆️ آپلود MP4 یوتیوب'}
+                                                </span>
+                                                <input
+                                                  type="file"
+                                                  accept="video/mp4,video/*"
+                                                  disabled={isUploadingYoutube}
+                                                  onChange={(e) => {
+                                                    void handleQuickUploadMp4ForVideoSlot(v, 'youtube', e.target.files?.[0] || null);
                                                     e.target.value = '';
                                                   }}
                                                   className="hidden"

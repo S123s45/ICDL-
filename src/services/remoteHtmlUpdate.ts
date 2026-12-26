@@ -414,48 +414,15 @@ function injectShellGuardScript(html: string, meta: RemoteHtmlMeta): string {
   return `${guardScript}${html}`;
 }
 
-export function applyRemoteHtmlLive(rawHtml: string, meta: RemoteHtmlMeta): boolean {
-  if (typeof document === 'undefined' || typeof window === 'undefined') return false;
-  const check = validateRemoteHtmlUrl(meta.url);
-  if (!check.valid || !check.normalizedUrl) return false;
-  if (!isValidHtmlShell(rawHtml)) return false;
-
-  try {
-    safeSessionStorage.setItem(REMOTE_HTML_BOOT_GUARD_KEY, meta.hash);
-  } catch {
-    // ignore sessionStorage limits
-  }
-
-  const finalHtml = injectShellGuardScript(rawHtml, meta);
-
-  document.open();
-  document.write(finalHtml);
-  document.close();
-  return true;
+export function applyRemoteHtmlLive(_rawHtml: string, _meta: RemoteHtmlMeta): boolean {
+  return false;
 }
 
 export async function maybeBootCachedRemoteHtmlOnStartup(): Promise<boolean> {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
-  if (window.__ICDL_REMOTE_SHELL__?.active) return false;
-
-  const meta = getCachedRemoteHtmlMeta();
-  if (!meta) return false;
-
-  try {
-    if (safeSessionStorage.getItem(REMOTE_HTML_BOOT_GUARD_KEY) === meta.hash) {
-      return false;
-    }
-  } catch {
-    // proceed carefully
-  }
-
-  const cached = await loadCachedRemoteHtml();
-  if (!cached || !cached.html) return false;
-
-  return applyRemoteHtmlLive(cached.html, cached.meta);
+  return false;
 }
 
-export async function checkAndApplyRemoteHtmlUpdate(options?: {
+export async function checkAndApplyRemoteHtmlUpdate(_options?: {
   jsonBinRemoteHtmlUrl?: string;
   remoteVersion?: string;
   remoteTimestamp?: number;
@@ -468,108 +435,5 @@ export async function checkAndApplyRemoteHtmlUpdate(options?: {
   message?: string;
   error?: string;
 }> {
-  const candidateRaw =
-    options?.jsonBinRemoteHtmlUrl?.trim() || REMOTE_APP_URL.trim();
-
-  if (!candidateRaw) {
-    return { checked: false, updated: false };
-  }
-
-  const check = validateRemoteHtmlUrl(candidateRaw);
-  if (!check.valid || !check.normalizedUrl) {
-    return {
-      checked: true,
-      updated: false,
-      error: check.error || 'آدرس نسخه جدید (remoteHtmlUrl) نامعتبر است.',
-    };
-  }
-
-  const targetUrl = check.normalizedUrl;
-  const cachedMeta = getCachedRemoteHtmlMeta();
-
-  const urlChanged = !cachedMeta || cachedMeta.url !== targetUrl;
-  const timestampNewer = Boolean(
-    options?.remoteTimestamp &&
-      (!cachedMeta?.timestamp || options.remoteTimestamp > cachedMeta.timestamp)
-  );
-  const versionChanged = Boolean(
-    options?.remoteVersion &&
-      cachedMeta?.version !== options.remoteVersion.trim()
-  );
-
-  if (
-    !options?.forceFetch &&
-    cachedMeta &&
-    !urlChanged &&
-    !timestampNewer &&
-    !versionChanged
-  ) {
-    return {
-      checked: true,
-      updated: false,
-      urlUsed: targetUrl,
-      meta: cachedMeta,
-      message: 'آخرین نسخه کامل ظاهر و ساختار برنامه هم‌اکنون در حافظه دستگاه شما فعال است.',
-    };
-  }
-
-  const fetched = await fetchRemoteHtmlDocument(targetUrl);
-  if (!fetched.ok || !fetched.html) {
-    return {
-      checked: true,
-      updated: false,
-      urlUsed: targetUrl,
-      error: fetched.error || 'خطا در دانلود کد نسخه جدید برنامه.',
-    };
-  }
-
-  const incomingHash = computeContentChecksum(fetched.html);
-
-  // If the exact same HTML payload is already cached and active, just update metadata and avoid reloading
-  if (
-    !options?.forceFetch &&
-    cachedMeta &&
-    cachedMeta.hash === incomingHash &&
-    (window.__ICDL_REMOTE_SHELL__?.hash === incomingHash || !urlChanged)
-  ) {
-    await saveCachedRemoteHtml(fetched.html, {
-      url: targetUrl,
-      version: options?.remoteVersion || cachedMeta.version,
-      timestamp: options?.remoteTimestamp || Date.now(),
-    });
-    return {
-      checked: true,
-      updated: false,
-      urlUsed: targetUrl,
-      meta: cachedMeta,
-      message: 'کد برنامه شما هم‌اکنون منطبق با آخرین نسخه ابری است.',
-    };
-  }
-
-  const saved = await saveCachedRemoteHtml(fetched.html, {
-    url: targetUrl,
-    version: options?.remoteVersion,
-    timestamp: options?.remoteTimestamp || Date.now(),
-  });
-  if (!saved.ok || !saved.meta) {
-    return {
-      checked: true,
-      updated: false,
-      urlUsed: targetUrl,
-      error: saved.error || 'خطا در ذخیره نسخه جدید در حافظه آفلاین.',
-    };
-  }
-
-  // Schedule live replacement right after returning status to caller UI
-  window.setTimeout(() => {
-    applyRemoteHtmlLive(fetched.html!, saved.meta!);
-  }, 550);
-
-  return {
-    checked: true,
-    updated: true,
-    urlUsed: targetUrl,
-    meta: saved.meta,
-    message: '✅ نسخه کامل جدید برنامه (ظاهر و ساختار) دریافت، در حافظه آفلاین ذخیره و در حال جایگزینی زنده است...',
-  };
+  return { checked: false, updated: false };
 }

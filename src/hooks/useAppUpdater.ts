@@ -5,11 +5,9 @@ import {
   JSONBIN_LATEST_URL,
 } from '../services/cloudUpdate';
 import {
-  checkAndApplyRemoteHtmlUpdate,
   clearCachedRemoteHtml,
   getCachedRemoteHtmlMeta,
   isRemoteHtmlCurrentlyActive,
-  REMOTE_APP_URL,
   RemoteHtmlMeta,
 } from '../services/remoteHtmlUpdate';
 import {
@@ -183,27 +181,6 @@ export function useAppUpdater() {
             stage1ContentUpdated = true;
           }
 
-          // STAGE 2: Check GitHub Pages / remote HTML link inside JSONBin record for full visual & structural updates
-          if (cloudRes.remoteHtmlUrl || REMOTE_APP_URL) {
-            const remoteHtmlRes = await checkAndApplyRemoteHtmlUpdate({
-              jsonBinRemoteHtmlUrl: cloudRes.remoteHtmlUrl,
-              remoteVersion: cloudRes.remoteHtmlVersion || cloudRes.remoteVersion,
-              remoteTimestamp: cloudRes.remoteHtmlTimestamp || cloudRes.remoteTimestamp,
-            });
-            if (remoteHtmlRes.meta) {
-              setCachedRemoteHtmlMeta(remoteHtmlRes.meta);
-            }
-            if (remoteHtmlRes.updated) {
-              setLastCheckedAt(new Date().toISOString());
-              setStatusError(false);
-              setStatusMessage(
-                remoteHtmlRes.message ||
-                  '✅ نسخه کامل جدید از GitHub Pages دریافت، در حافظه آفلاین ذخیره و در حال جایگزینی زنده است...'
-              );
-              return true;
-            }
-          }
-
           if (stage1ContentUpdated) {
             const targetVer = cloudRes.remoteVersion || currentVer;
             const guardToken = `${targetVer}_${cloudRes.remoteTimestamp || 0}`;
@@ -249,27 +226,6 @@ export function useAppUpdater() {
                 foundUpdate = true;
               }
             }
-          }
-        } else if (!cloudRes.ok && REMOTE_APP_URL) {
-          const remoteHtmlRes = await checkAndApplyRemoteHtmlUpdate({
-            jsonBinRemoteHtmlUrl: REMOTE_APP_URL,
-          });
-          if (remoteHtmlRes.meta) {
-            setCachedRemoteHtmlMeta(remoteHtmlRes.meta);
-          }
-          if (remoteHtmlRes.updated) {
-            setLastCheckedAt(new Date().toISOString());
-            setStatusError(false);
-            setStatusMessage(
-              remoteHtmlRes.message ||
-                '✅ نسخه کامل جدید برنامه دریافت و در حال جایگزینی زنده است...'
-            );
-            return true;
-          }
-          if (!silent && cloudRes.errorMessage) {
-            setStatusError(true);
-            setStatusMessage(cloudRes.errorMessage);
-            return false;
           }
         } else if (!cloudRes.ok && !silent && cloudRes.errorMessage) {
           setStatusError(true);
@@ -386,23 +342,6 @@ export function useAppUpdater() {
         setLastCheckedAt(new Date().toISOString());
 
         if (!cloudRes.ok) {
-          // Even if JSONBin is temporarily unreachable, fall back to static REMOTE_APP_URL if configured
-          if (REMOTE_APP_URL) {
-            const fallbackHtmlRes = await checkAndApplyRemoteHtmlUpdate({
-              jsonBinRemoteHtmlUrl: REMOTE_APP_URL,
-            });
-            if (fallbackHtmlRes.meta) {
-              setCachedRemoteHtmlMeta(fallbackHtmlRes.meta);
-            }
-            if (fallbackHtmlRes.updated) {
-              const doneMsg =
-                fallbackHtmlRes.message ||
-                '✅ نسخه کامل جدید برنامه دریافت و در حال جایگزینی زنده است...';
-              setStatusError(false);
-              setStatusMessage(doneMsg);
-              return { ok: true, updated: true, message: doneMsg };
-            }
-          }
           const errMsg =
             cloudRes.errorMessage ||
             'اتصال به سرور به‌روزرسانی برقرار نشد. از اتصال اینترنت مطمئن شوید یا از روش دوم استفاده کنید.';
@@ -435,33 +374,6 @@ export function useAppUpdater() {
           }
           stage1Installed = true;
           setLocalVersion(getEffectiveAppVersion());
-        }
-
-        // STAGE 2: If JSONBin record includes a GitHub Pages link (or REMOTE_APP_URL) and it is newer,
-        // fetch full index.html, store offline in IndexedDB/LocalStorage, and live-replace the entire app UI
-        if (cloudRes.remoteHtmlUrl || REMOTE_APP_URL) {
-          setStatusMessage('مرحله ۲ از ۲: در حال بررسی نسخه کامل ظاهر و ساختار در GitHub Pages...');
-          const remoteHtmlRes = await checkAndApplyRemoteHtmlUpdate({
-            jsonBinRemoteHtmlUrl: cloudRes.remoteHtmlUrl,
-            remoteVersion: cloudRes.remoteHtmlVersion || cloudRes.remoteVersion,
-            remoteTimestamp: cloudRes.remoteHtmlTimestamp || cloudRes.remoteTimestamp,
-          });
-          if (remoteHtmlRes.meta) {
-            setCachedRemoteHtmlMeta(remoteHtmlRes.meta);
-          }
-          if (remoteHtmlRes.updated) {
-            const doneMsg =
-              remoteHtmlRes.message ||
-              '✅ تغییرات سریع محتوا و نسخه کامل جدید از GitHub Pages دریافت و در حال جایگزینی زنده هستند...';
-            setStatusError(false);
-            setStatusMessage(doneMsg);
-            return { ok: true, updated: true, message: doneMsg };
-          }
-          if (remoteHtmlRes.error && !stage1Installed) {
-            setStatusError(true);
-            setStatusMessage(remoteHtmlRes.error);
-            return { ok: false, updated: false, message: remoteHtmlRes.error };
-          }
         }
 
         if (stage1Installed) {

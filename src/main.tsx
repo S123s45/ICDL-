@@ -2,10 +2,6 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { registerPwaUpdateBridge, triggerPwaNeedRefreshFlag } from './hooks/useAppUpdater';
-import {
-  getCachedRemoteHtmlMeta,
-  maybeBootCachedRemoteHtmlOnStartup,
-} from './services/remoteHtmlUpdate';
 import './index.css';
 
 if (typeof window !== 'undefined' && window.location.protocol !== 'file:' && 'serviceWorker' in navigator) {
@@ -41,12 +37,4 @@ const mountApp = () => {
   }
 };
 
-if (getCachedRemoteHtmlMeta() && !window.__ICDL_REMOTE_SHELL__?.active) {
-  void maybeBootCachedRemoteHtmlOnStartup().then((replaced) => {
-    if (!replaced) {
-      mountApp();
-    }
-  });
-} else {
-  mountApp();
-}
+mountApp();

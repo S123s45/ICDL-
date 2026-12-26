@@ -138,6 +138,16 @@ export interface VideoResource {
   youtubeUrl?: string;
   directDownloadUrl?: string;
   fileBlobId?: string;
+  aparatOffline?: {
+    blobId: string;
+    fileName?: string;
+    updatedAt?: string;
+  };
+  youtubeOffline?: {
+    blobId: string;
+    fileName?: string;
+    updatedAt?: string;
+  };
   subtitleBlobId?: string;
   subtitleFileName?: string;
   subtitleText?: string;

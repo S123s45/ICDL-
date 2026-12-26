@@ -222,8 +222,8 @@ export const InlineOfflineVideoPlayer: React.FC<InlineOfflineVideoPlayerProps> =
   const [storyboardPlaying, setStoryboardPlaying] = useState(false);
 
   const { aparatDirectUrl, youtubeDirectUrl } = useMemo(() => resolveDirectWatchUrls(video), [video]);
-  const aparatCacheKey = `vid_cache_${video.id}_aparat`;
-  const youtubeCacheKey = `vid_cache_${video.id}_youtube`;
+  const aparatCacheKey = video.aparatOffline?.blobId || `vid_cache_${video.id}_aparat`;
+  const youtubeCacheKey = video.youtubeOffline?.blobId || `vid_cache_${video.id}_youtube`;
   const legacyCacheKey = `vid_cache_${video.id}`;
 
   const parsed = useMemo(() => {
@@ -263,9 +263,9 @@ export const InlineOfflineVideoPlayer: React.FC<InlineOfflineVideoPlayerProps> =
       setVaultIds(new Set(ids));
 
       const candidates: { key: string; label: string }[] = [
-        ...(video.fileBlobId ? [{ key: video.fileBlobId, label: 'فایل اختصاصی درس' }] : []),
         { key: aparatCacheKey, label: 'نسخه آفلاین آپارات' },
         { key: youtubeCacheKey, label: 'نسخه آفلاین یوتیوب' },
+        ...(video.fileBlobId ? [{ key: video.fileBlobId, label: 'فایل اختصاصی درس' }] : []),
         { key: legacyCacheKey, label: 'ویدیوی آفلاین ذخیره شده' },
       ];
 
@@ -384,8 +384,10 @@ export const InlineOfflineVideoPlayer: React.FC<InlineOfflineVideoPlayerProps> =
     return () => window.clearInterval(timer);
   }, [storyboardPlaying, cachedVideoBlobUrl, directMp4Url, videoDurationSec]);
 
-  const isAparatSavedOffline = vaultIds.has(aparatCacheKey);
-  const isYoutubeSavedOffline = vaultIds.has(youtubeCacheKey);
+  const isAparatSavedOffline =
+    vaultIds.has(aparatCacheKey) || vaultIds.has(`vid_cache_${video.id}_aparat`);
+  const isYoutubeSavedOffline =
+    vaultIds.has(youtubeCacheKey) || vaultIds.has(`vid_cache_${video.id}_youtube`);
   const isLegacyOrAdminSavedOffline = Boolean(
     (video.fileBlobId && vaultIds.has(video.fileBlobId)) || vaultIds.has(legacyCacheKey)
   );
@@ -703,6 +705,51 @@ export const InlineOfflineVideoPlayer: React.FC<InlineOfflineVideoPlayerProps> =
 
   return (
     <div className="space-y-3">
+      {(isAparatSavedOffline || isYoutubeSavedOffline) && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5 dark:border-emerald-900/60 dark:bg-emerald-950/30">
+          {isAparatSavedOffline && (
+            <button
+              type="button"
+              onClick={() => {
+                onWatched?.(video.id);
+                const key = vaultIds.has(aparatCacheKey)
+                  ? aparatCacheKey
+                  : `vid_cache_${video.id}_aparat`;
+                void activateCachedVaultKeyInPlayer(key, 'نسخه آفلاین آپارات');
+              }}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
+                activeCachedSourceLabel === 'نسخه آفلاین آپارات'
+                  ? 'bg-emerald-700 text-white shadow-sm'
+                  : 'border border-pink-300 bg-white text-pink-800 hover:bg-pink-50 dark:border-pink-800 dark:bg-slate-900 dark:text-pink-200'
+              }`}
+            >
+              <Play className="h-3.5 w-3.5 shrink-0" />
+              <span>پخش آفلاین نسخه آپارات</span>
+            </button>
+          )}
+          {isYoutubeSavedOffline && (
+            <button
+              type="button"
+              onClick={() => {
+                onWatched?.(video.id);
+                const key = vaultIds.has(youtubeCacheKey)
+                  ? youtubeCacheKey
+                  : `vid_cache_${video.id}_youtube`;
+                void activateCachedVaultKeyInPlayer(key, 'نسخه آفلاین یوتیوب');
+              }}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
+                activeCachedSourceLabel === 'نسخه آفلاین یوتیوب'
+                  ? 'bg-emerald-700 text-white shadow-sm'
+                  : 'border border-red-300 bg-white text-red-800 hover:bg-red-50 dark:border-red-800 dark:bg-slate-900 dark:text-red-200'
+              }`}
+            >
+              <Play className="h-3.5 w-3.5 shrink-0" />
+              <span>پخش آفلاین نسخه یوتیوب</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* 1. In-App Video Player Frame */}
       {cachedVideoBlobUrl ? (
         <div className="overflow-hidden rounded-xl border border-slate-800 bg-black">

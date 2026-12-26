@@ -130,9 +130,11 @@ export const VideosView: React.FC = () => {
   const isVideoCachedOffline = (video: VideoResource): boolean =>
     Boolean(
       (video.fileBlobId && vaultFileIds.has(video.fileBlobId)) ||
-        vaultFileIds.has(`vid_cache_${video.id}`) ||
-        vaultFileIds.has(`vid_cache_${video.id}_aparat`) ||
-        vaultFileIds.has(`vid_cache_${video.id}_youtube`)
+      (video.aparatOffline?.blobId && vaultFileIds.has(video.aparatOffline.blobId)) ||
+      (video.youtubeOffline?.blobId && vaultFileIds.has(video.youtubeOffline.blobId)) ||
+      vaultFileIds.has(`vid_cache_${video.id}`) ||
+      vaultFileIds.has(`vid_cache_${video.id}_aparat`) ||
+      vaultFileIds.has(`vid_cache_${video.id}_youtube`)
     );
 
   const isMediaCachedOffline = (item: LibraryMediaItem): boolean =>

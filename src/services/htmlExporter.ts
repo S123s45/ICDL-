@@ -13,8 +13,12 @@ function collectContentMediaBlobIds(content: CustomContentStore): string[] {
   const ids: string[] = [];
   for (const v of content.videos) {
     if (v.fileBlobId) ids.push(v.fileBlobId);
+    if (v.aparatOffline?.blobId) ids.push(v.aparatOffline.blobId);
+    if (v.youtubeOffline?.blobId) ids.push(v.youtubeOffline.blobId);
     if (v.subtitleBlobId) ids.push(v.subtitleBlobId);
     ids.push(`vid_cache_${v.id}`);
+    ids.push(`vid_cache_${v.id}_aparat`);
+    ids.push(`vid_cache_${v.id}_youtube`);
   }
   for (const m of content.libraryMedia || []) {
     if (m.fileBlobId) ids.push(m.fileBlobId);
