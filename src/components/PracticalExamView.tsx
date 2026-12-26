@@ -29,7 +29,7 @@ import {
 const EXAMS_PER_PAGE = 10;
 
 export const PracticalExamView: React.FC = () => {
-  const { activeProfile, content, learningRecord, recordPracticalSubmission } = useApp();
+  const { activeProfile, content, learningRecord, recordPracticalSubmission, openSimulator } = useApp();
 
   const orderedModules = useMemo(
     () => [...content.modules].sort((a, b) => a.order - b.order),
@@ -427,6 +427,31 @@ export const PracticalExamView: React.FC = () => {
             </div>
             <h2 className="mt-2 text-lg font-bold text-slate-900 dark:text-white">{task.title}</h2>
             <p className="mt-2 text-sm leading-7 text-slate-600 dark:text-slate-300">{task.scenario}</p>
+
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  openSimulator({
+                    source: 'practical-exam',
+                    moduleId: task.moduleId,
+                    itemId: task.id,
+                    title: task.title,
+                    description: task.scenario,
+                    steps: task.instructions,
+                    expectedResult: task.expectedOutcomeDescription,
+                    maxPoints: totalMaxPoints,
+                    expectedFileName: task.expectedFileName,
+                  })
+                }
+                className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-xs sm:text-sm font-extrabold text-white shadow-sm transition hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500"
+              >
+                <span>🖥️ انجام در شبیه‌ساز کامپیوتر</span>
+              </button>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                بدون نیاز به کامپیوتر یا نصب آفیس — نمره مستقیماً در کارنامه ثبت می‌شود
+              </span>
+            </div>
 
             {task.simulatorType && (
               <div className="mt-4 flex flex-wrap gap-2 rounded-lg bg-slate-100 p-1 dark:bg-slate-950">

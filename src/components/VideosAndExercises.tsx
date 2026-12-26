@@ -773,7 +773,7 @@ export const VideosView: React.FC = () => {
 };
 
 export const ExercisesView: React.FC = () => {
-  const { content, learningRecord, toggleExerciseStep, setActiveSection } = useApp();
+  const { content, learningRecord, toggleExerciseStep, setActiveSection, openSimulator } = useApp();
   const [selectedModuleId, setSelectedModuleId] = useState<SkillModuleId>(
     content.modules[0]?.id || 'computer-essentials'
   );
@@ -1007,15 +1007,34 @@ export const ExercisesView: React.FC = () => {
               </div>
             </div>
 
-            {/* دکمه راهنمای گام‌به‌گام */}
+            {/* دکمه راهنمای گام‌به‌گام و شبیه‌ساز کامپیوتر */}
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setShowStepGuide((prev) => !prev)}
-                className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-1.5 text-xs font-bold text-indigo-900 transition hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-200"
-              >
-                <span>{showStepGuide ? 'بستن راهنمای گام‌به‌گام' : '📘 نمایش راهنمای گام‌به‌گام انجام تمرین'}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    openSimulator({
+                      source: 'exercise',
+                      moduleId: currentExercise.moduleId,
+                      itemId: currentExercise.id,
+                      title: currentExercise.title,
+                      description: currentExercise.description,
+                      steps: currentExercise.requiredSteps,
+                      expectedResult: currentExercise.expectedResult,
+                    })
+                  }
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-sky-700 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500"
+                >
+                  <span>🖥️ انجام در شبیه‌ساز کامپیوتر</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowStepGuide((prev) => !prev)}
+                  className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-1.5 text-xs font-bold text-indigo-900 transition hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-200"
+                >
+                  <span>{showStepGuide ? 'بستن راهنمای گام‌به‌گام' : '📘 نمایش راهنمای گام‌به‌گام انجام تمرین'}</span>
+                </button>
+              </div>
 
               <div className="flex items-center gap-2">
                 <button

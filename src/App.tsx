@@ -14,6 +14,7 @@ import {
   LogOut,
   Menu,
   MessageSquarePlus,
+  Monitor,
   Moon,
   PlayCircle,
   RefreshCw,
@@ -27,6 +28,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AdminPanelView } from './components/AdminPanelView';
+import { ComputerLabView } from './components/ComputerLabView';
 import { AnswerKeysView, FinalExamView } from './components/AnswerKeysAndFinalExam';
 import { BookmarksAndNotesView } from './components/BookmarksAndNotesView';
 import { DiceBearAvatar, OfflineBanner } from './components/CommonUI';
@@ -65,6 +67,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'videos', label: 'کتابخانه ویدیو و فایل‌ها', group: 'study', icon: PlayCircle },
   { id: 'shortcuts', label: 'میانبرهای کیبورد', group: 'study', icon: Keyboard },
   { id: 'exercises', label: 'تمرین‌های عملی', group: 'study', icon: Wrench },
+  { id: 'simulator', label: 'شبیه‌ساز کامپیوتر', group: 'study', icon: Monitor },
   { id: 'mcq-exams', label: 'آزمون چهارگزینه‌ای', group: 'assess', icon: ClipboardCheck },
   { id: 'written-exams', label: 'آزمون تشریحی', group: 'assess', icon: FilePenLine },
   { id: 'practical-exams', label: 'آزمون‌های عملی', group: 'assess', icon: Wrench },
@@ -430,6 +433,8 @@ const AppShell: React.FC = () => {
         return <ShortcutsView />;
       case 'exercises':
         return <ExercisesView />;
+      case 'simulator':
+        return <ComputerLabView />;
       case 'mcq-exams':
         return <MCQExamView />;
       case 'written-exams':

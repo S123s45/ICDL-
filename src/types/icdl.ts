@@ -18,6 +18,7 @@ export type NavSection =
   | 'bookmarks-notes'
   | 'videos'
   | 'exercises'
+  | 'simulator'
   | 'shortcuts'
   | 'mcq-exams'
   | 'written-exams'
@@ -28,6 +29,18 @@ export type NavSection =
   | 'feedback'
   | 'settings'
   | 'admin';
+
+export interface SimulatorLaunchContext {
+  source: 'exercise' | 'practical-exam' | 'free';
+  moduleId: SkillModuleId;
+  itemId?: string;
+  title?: string;
+  description?: string;
+  steps?: string[];
+  expectedResult?: string;
+  maxPoints?: number;
+  expectedFileName?: string;
+}
 
 export interface LessonStep {
   title: string;

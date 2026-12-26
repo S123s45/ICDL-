@@ -50,6 +50,7 @@ import {
   NavSection,
   PracticalExamTask,
   PracticalSubmission,
+  SimulatorLaunchContext,
   SkillModule,
   SkillModuleId,
   StudentFeedbackItem,
@@ -77,8 +78,11 @@ interface AppContextValue {
   searchHighlightQuery: string;
   selectedShortcutId: string | null;
   selectedLibraryRequest: { tab: 'videos' | 'offline_media'; mediaId?: string; query?: string; tick: number } | null;
+  simulatorContext: SimulatorLaunchContext | null;
   setSearchHighlightQuery: (query: string) => void;
   setActiveSection: (section: NavSection) => void;
+  openSimulator: (ctx: SimulatorLaunchContext) => void;
+  clearSimulatorContext: () => void;
   openModule: (moduleId: SkillModuleId) => void;
   openLesson: (lessonId: string) => void;
   openLessonFromSearch: (lessonId: string, query: string) => void;
@@ -119,6 +123,7 @@ interface AppContextValue {
   toggleLessonBookmark: (lessonId: string) => void;
   saveLessonNote: (lessonId: string, noteText: string) => void;
   toggleExerciseStep: (exerciseId: string, stepIndex: number, totalSteps: number) => void;
+  completeExerciseViaSimulator: (exerciseId: string, totalSteps: number, scorePercent: number) => void;
   markVideoWatched: (videoId: string) => void;
   markLibraryMediaCachedOffline: (mediaId: string) => void;
   saveMcqDraft: (draft: UserLearningRecord['activeMcqDraft']) => void;
@@ -233,6 +238,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     query?: string;
     tick: number;
   } | null>(null);
+  const [simulatorContext, setSimulatorContext] = useState<SimulatorLaunchContext | null>(null);
   const [isDeviceOwner, setIsDeviceOwner] = useState<boolean>(() => loadIsDeviceOwner());
   const [adminSessionUnlocked, setAdminSessionUnlocked] = useState<boolean>(false);
   const [ownerAuthModalOpen, setOwnerAuthModalOpen] = useState<boolean>(false);
@@ -747,6 +753,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         trimmed ? 'یادداشت شخصی شما برای این درس با موفقیت ذخیره شد.' : 'یادداشت این درس پاک شد.',
         trimmed ? 'success' : 'info'
       );
+    },
+    [commitLearningRecord, notify]
+  );
+
+  const openSimulator = useCallback((ctx: SimulatorLaunchContext) => {
+    setSimulatorContext(ctx);
+    setActiveSectionState('simulator');
+  }, []);
+
+  const clearSimulatorContext = useCallback(() => {
+    setSimulatorContext(null);
+  }, []);
+
+  const completeExerciseViaSimulator = useCallback(
+    (exerciseId: string, totalSteps: number, scorePercent: number) => {
+      const safeTotal = Math.max(1, totalSteps);
+      const allStepIndexes = Array.from({ length: safeTotal }, (_, i) => i);
+      commitLearningRecord((prev) => ({
+        ...prev,
+        completedExerciseSteps: {
+          ...prev.completedExerciseSteps,
+          [exerciseId]: allStepIndexes,
+        },
+        completedExerciseIds: prev.completedExerciseIds.includes(exerciseId)
+          ? prev.completedExerciseIds
+          : [...prev.completedExerciseIds, exerciseId],
+      }));
+      notify(`تمرین عملی در شبیه‌ساز با امتیاز ${scorePercent}٪ تأیید و در کارنامه شما ثبت شد.`, 'success');
     },
     [commitLearningRecord, notify]
   );
@@ -1665,8 +1699,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     searchHighlightQuery,
     selectedShortcutId,
     selectedLibraryRequest,
+    simulatorContext,
     setSearchHighlightQuery,
     setActiveSection,
+    openSimulator,
+    clearSimulatorContext,
     openModule,
     openLesson,
     openLessonFromSearch,
@@ -1687,6 +1724,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     toggleLessonBookmark,
     saveLessonNote,
     toggleExerciseStep,
+    completeExerciseViaSimulator,
     markVideoWatched,
     markLibraryMediaCachedOffline,
     saveMcqDraft,
