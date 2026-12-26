@@ -18,6 +18,15 @@ export const FA_DISPLAY_MAP: Record<string, string> = {
   z: 'ظ', x: 'ط', c: 'ز', v: 'ر', b: 'ذ', n: 'د', m: 'پ', ',': 'و', '.': '.', '/': '/',
 };
 
+/** Reverse map so typing Persian characters on a phone/physical keyboard highlights the matching key. */
+export const FA_TO_EN_KEY_MAP: Record<string, string> = Object.entries(FA_DISPLAY_MAP).reduce(
+  (acc, [en, fa]) => {
+    acc[fa] = en;
+    return acc;
+  },
+  { آ: 'h', ژ: 'c', ي: 'd', ك: 'z' } as Record<string, string>
+);
+
 /**
  * Safely updates a React-controlled <input> or <textarea> value and fires an 'input' event
  * so React state stays 100% synchronized.
