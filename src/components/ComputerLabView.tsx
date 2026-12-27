@@ -36,7 +36,7 @@ import { evaluateSimulatorSnapshot } from './simulator/evaluator';
 import { ExcelSim } from './simulator/ExcelSim';
 import { InternetEmailSim } from './simulator/InternetEmailSim';
 import { emitSimShortcut, EN_TO_FA_MAP, insertTextIntoElement } from './simulator/keyboardMap';
-import { LaptopKeyboard } from './simulator/LaptopKeyboard';
+import { LaptopKeyboard, scrollElementCaretIntoView } from './simulator/LaptopKeyboard';
 import { PowerPointSim } from './simulator/PowerPointSim';
 import { createEmptySnapshot, SimEvalOutput, SimSnapshot } from './simulator/types';
 import { WindowsSim } from './simulator/WindowsSim';
@@ -153,6 +153,8 @@ export const ComputerLabView: React.FC = () => {
   const [altTabOpen, setAltTabOpen] = useState(false);
   const [sysLang, setSysLang] = useState<'FA' | 'EN'>('FA');
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [vkHeight, setVkHeight] = useState(0);
+  const [nativeKbHeight, setNativeKbHeight] = useState(0);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const activeKeyTimerRef = useRef<number | null>(null);
 
@@ -302,17 +304,49 @@ export const ComputerLabView: React.FC = () => {
     return () => window.clearInterval(t);
   }, []);
 
-  // Track last focused input inside laptop simulator
+  // Track last focused input inside laptop simulator and keep it scrolled above open keyboard
   useEffect(() => {
     const onFocusIn = (e: FocusEvent) => {
       const t = e.target;
       if ((t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) && rootRef.current?.contains(t)) {
         lastFocusedInputRef.current = t;
+        if (keyboardOpen || nativeKbHeight > 0) {
+          window.requestAnimationFrame(() => scrollElementCaretIntoView(t));
+        }
       }
     };
     document.addEventListener('focusin', onFocusIn);
     return () => document.removeEventListener('focusin', onFocusIn);
+  }, [keyboardOpen, nativeKbHeight]);
+
+  // Track mobile native on-screen keyboard height via visualViewport
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const updateViewportInset = () => {
+      const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      setNativeKbHeight(inset > 80 ? inset : 0);
+    };
+    updateViewportInset();
+    vv.addEventListener('resize', updateViewportInset);
+    vv.addEventListener('scroll', updateViewportInset);
+    return () => {
+      vv.removeEventListener('resize', updateViewportInset);
+      vv.removeEventListener('scroll', updateViewportInset);
+    };
   }, []);
+
+  // Re-scroll active typing field whenever virtual or native keyboard opens or changes height
+  useEffect(() => {
+    if (!keyboardOpen) {
+      setVkHeight(0);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      scrollElementCaretIntoView(lastFocusedInputRef.current);
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [keyboardOpen, vkHeight, nativeKbHeight]);
 
   // Alt+Tab cycling helper
   const cycleAltTab = useCallback(() => {
@@ -376,8 +410,8 @@ export const ComputerLabView: React.FC = () => {
       }
 
       // Sync global FA/EN typing language across all text inputs (skip Excel formulas & emails/URLs/numbers)
+      const target = e.target;
       if (sysLang === 'FA' && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
-        const target = e.target;
         if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
           if (['email', 'url', 'password', 'number'].includes(target.type)) return;
           if (target.value.startsWith('=')) return;
@@ -385,8 +419,13 @@ export const ComputerLabView: React.FC = () => {
           if (mapped) {
             e.preventDefault();
             insertTextIntoElement(target, mapped);
+            window.requestAnimationFrame(() => scrollElementCaretIntoView(target));
+            return;
           }
         }
+      }
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+        window.requestAnimationFrame(() => scrollElementCaretIntoView(target));
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
@@ -577,6 +616,12 @@ export const ComputerLabView: React.FC = () => {
     APP_META[id].label.toLowerCase().includes(startSearch.trim().toLowerCase())
   );
 
+  // Extra bottom padding on the active scrollable window workspace when keyboard is open
+  // (virtual keyboard already shrinks the flex container above it; native mobile keyboard adds explicit scroll buffer)
+  const activeWindowBottomPad = keyboardOpen
+    ? Math.max(12, Math.round(Math.min(vkHeight, 120) * 0.25)) + nativeKbHeight
+    : nativeKbHeight;
+
   // Forced-landscape container style when powered on / booting
   const landscapeContainerStyle: React.CSSProperties = isPortrait
     ? {
@@ -591,9 +636,11 @@ export const ComputerLabView: React.FC = () => {
       }
     : {
         position: 'fixed',
-        inset: 0,
+        top: 0,
+        left: 0,
+        right: 0,
         width: '100vw',
-        height: '100dvh',
+        height: nativeKbHeight > 0 ? `${Math.max(260, window.innerHeight - nativeKbHeight)}px` : '100dvh',
         ...WALLPAPER_CSS[wallpaper],
       };
 
@@ -830,9 +877,12 @@ export const ComputerLabView: React.FC = () => {
                   ? { inset: 0, zIndex: win.z }
                   : {
                       left: win.x,
-                      top: win.y,
+                      top: Math.max(0, Math.min(win.y, Math.max(0, deskHeight - 160 - (keyboardOpen ? vkHeight : 0)))),
                       width: Math.min(win.w, deskWidth - 16),
-                      height: Math.min(win.h, deskHeight - 60),
+                      height: Math.max(
+                        180,
+                        Math.min(win.h, deskHeight - 60 - (keyboardOpen ? vkHeight : 0) - (isPortrait ? 0 : nativeKbHeight)),
+                      ),
                       zIndex: win.z,
                     }
               }
@@ -883,8 +933,11 @@ export const ComputerLabView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Window Body */}
-              <div className="flex-1 overflow-auto bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+              {/* Window Body — shrinks & pads bottom dynamically so text never hides under keyboard */}
+              <div
+                style={activeWindowBottomPad > 0 ? { paddingBottom: `${activeWindowBottomPad}px` } : undefined}
+                className="flex-1 overflow-auto bg-white text-slate-900 transition-[padding-bottom] duration-150 dark:bg-slate-950 dark:text-slate-100"
+              >
                 {win.id === 'explorer' && (
                   <WindowsSim onSnapshot={handleSnapshot} initialView="explorer" onWallpaperChange={setWallpaper} />
                 )}
@@ -1456,9 +1509,15 @@ export const ComputerLabView: React.FC = () => {
         <LaptopKeyboard
           lang={sysLang}
           activeKey={activeKey}
+          maxWidth={deskWidth}
+          toDeskDelta={toDeskDelta}
           onToggleLang={() => setSysLang((l) => (l === 'FA' ? 'EN' : 'FA'))}
           getTarget={() => lastFocusedInputRef.current}
-          onClose={() => setKeyboardOpen(false)}
+          onHeightChange={setVkHeight}
+          onClose={() => {
+            setKeyboardOpen(false);
+            setVkHeight(0);
+          }}
         />
       )}
 
