@@ -13,6 +13,7 @@ export type UserRole = 'learner' | 'admin';
 
 export type NavSection =
   | 'dashboard'
+  | 'hundred-day-plan'
   | 'modules'
   | 'lessons'
   | 'bookmarks-notes'

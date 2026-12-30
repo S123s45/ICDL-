@@ -333,6 +333,8 @@ export const AdminPanelView: React.FC = () => {
     getLastLearnerSyncStatus()
   );
   const [cloudLearnersLoaded, setCloudLearnersLoaded] = useState(false);
+  const [cloudLearnerSearch, setCloudLearnerSearch] = useState('');
+  const [showAllCloudLearners, setShowAllCloudLearners] = useState(false);
 
   React.useEffect(() => {
     return subscribeLearnerSyncStatus((status) => {
@@ -1573,26 +1575,85 @@ export const AdminPanelView: React.FC = () => {
               </div>
             )}
 
-            {cloudLearners.length > 0 && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {cloudLearners.map((learner) => (
-                  <div
-                    key={learner.deviceId}
-                    className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/50"
-                  >
-                    <CloudLearnerAvatar name={learner.name} avatar={learner.avatar} />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
-                        {learner.name}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                        آخرین حضور: {formatPersianDateTime(learner.lastSeen)}
-                      </div>
-                    </div>
+            {cloudLearners.length > 0 && (() => {
+              const sortedLearners = [...cloudLearners].sort((a, b) => {
+                const tA = new Date(a.lastSeen || 0).getTime() || 0;
+                const tB = new Date(b.lastSeen || 0).getTime() || 0;
+                return tB - tA;
+              });
+              const q = cloudLearnerSearch.trim().toLowerCase();
+              const filteredLearners = q
+                ? sortedLearners.filter((l) => (l.name || '').toLowerCase().includes(q))
+                : sortedLearners;
+              const displayedLearners =
+                q || showAllCloudLearners ? filteredLearners : filteredLearners.slice(0, 5);
+              const hasMoreToggle = !q && sortedLearners.length > 5;
+
+              return (
+                <div className="space-y-3">
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={cloudLearnerSearch}
+                      onChange={(e) => setCloudLearnerSearch(e.target.value)}
+                      placeholder="🔍 جستجوی نام مهارت‌جو..."
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    />
+                    {cloudLearnerSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setCloudLearnerSearch('')}
+                        aria-label="پاک کردن جستجو"
+                        className="absolute top-1/2 left-2.5 -translate-y-1/2 rounded-full p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
-                ))}
-              </div>
-            )}
+
+                  {filteredLearners.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-slate-300 p-5 text-center text-xs font-medium text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                      مهارت‌جویی با این نام یافت نشد
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {displayedLearners.map((learner) => (
+                          <div
+                            key={learner.deviceId}
+                            className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/50"
+                          >
+                            <CloudLearnerAvatar name={learner.name} avatar={learner.avatar} />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                                {learner.name}
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                آخرین حضور: {formatPersianDateTime(learner.lastSeen)}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {hasMoreToggle && (
+                        <div className="flex justify-center pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setShowAllCloudLearners((v) => !v)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-4 py-2 text-xs font-bold text-sky-900 transition hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200 dark:hover:bg-sky-900/60"
+                          >
+                            {showAllCloudLearners
+                              ? '🔼 مشاهده کمتر'
+                              : `🔽 مشاهده بیشتر (نمایش همه ${toPersianDigits(sortedLearners.length)} مهارت‌جو)`}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })()}
           </section>
           </div>
         )}

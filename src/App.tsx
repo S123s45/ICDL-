@@ -3,6 +3,7 @@ import {
   Award,
   Bookmark,
   BookOpen,
+  CalendarCheck2,
   ClipboardCheck,
   FilePenLine,
   GraduationCap,
@@ -34,6 +35,7 @@ import { BookmarksAndNotesView } from './components/BookmarksAndNotesView';
 import { DiceBearAvatar, OfflineBanner } from './components/CommonUI';
 import { DashboardView, ModulesView } from './components/DashboardAndModules';
 import { FeedbackView } from './components/FeedbackView';
+import { HundredDayPlanView } from './components/HundredDayPlanView';
 import { LessonsView } from './components/LessonsView';
 import { MCQExamView } from './components/MCQExamView';
 import { PracticalExamView } from './components/PracticalExamView';
@@ -61,6 +63,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'داشبورد مهارت‌جو', group: 'study', icon: LayoutDashboard },
+  { id: 'hundred-day-plan', label: 'برنامه و چالش ۱۰۰ روزه ICDL', group: 'study', icon: CalendarCheck2 },
   { id: 'modules', label: 'هفت مهارت ICDL', group: 'study', icon: Layers },
   { id: 'lessons', label: 'درس‌های گام‌به‌گام', group: 'study', icon: BookOpen },
   { id: 'bookmarks-notes', label: 'درس‌های نشان‌شده و یادداشت‌های من', group: 'study', icon: Bookmark },
@@ -421,6 +424,8 @@ const AppShell: React.FC = () => {
     switch (activeSection) {
       case 'dashboard':
         return <DashboardView />;
+      case 'hundred-day-plan':
+        return <HundredDayPlanView />;
       case 'modules':
         return <ModulesView />;
       case 'lessons':

@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Award,
   BookOpen,
+  CalendarCheck2,
   Cloud,
   Database,
   FileText,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getCachedLessonIdsFromVault } from '../services/fileVault';
+import { calculateStreakDays, loadHundredDayProgress } from '../services/hundredDayPlan';
 import { getMergedMcqBank, getMergedWrittenBank, normalizeSkillModuleId } from '../services/storage';
 import { DifficultyLevel, SkillModuleId } from '../types/icdl';
 import { LEVEL_LABELS, toPersianDigits } from '../utils/assets';
@@ -86,6 +88,40 @@ export const DashboardView: React.FC = () => {
           </button>
         )}
       </section>
+
+      {/* Compact 100-Day Learning Challenge Shortcut Card */}
+      {(() => {
+        const planState = loadHundredDayProgress(activeProfile.id);
+        const streak = calculateStreakDays(planState.completedDates);
+        const completedSectionsCount = Object.values(planState.completedKeys).filter(Boolean).length;
+        return (
+          <button
+            type="button"
+            onClick={() => setActiveSection('hundred-day-plan')}
+            className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/75 px-3 py-2 text-right transition hover:border-emerald-400 hover:bg-emerald-50 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:hover:border-emerald-700"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-sm">
+                <CalendarCheck2 className="h-4 w-4" />
+              </span>
+              <div className="min-w-0">
+                <div className="truncate text-xs font-extrabold text-emerald-950 dark:text-emerald-100">
+                  📅 برنامه و چالش ۱۰۰ روزه یادگیری ICDL
+                </div>
+                <div className="truncate text-[10px] font-medium text-emerald-800 dark:text-emerald-300">
+                  پوشش ۱۰۰٪ کل ۴۲ درس، ۷۰۰ سؤال، ۳۵۰ تمرین و ۳۵۰ آزمون عملی
+                  {streak > 0 ? ` · 🔥 ${toPersianDigits(streak)} روز پیاپی` : ''}
+                  {completedSectionsCount > 0 ? ` · ${toPersianDigits(completedSectionsCount)} بخش انجام‌شده` : ''}
+                </div>
+              </div>
+            </div>
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white">
+              <span>ورود</span>
+              <ArrowLeft className="h-3 w-3" />
+            </span>
+          </button>
+        );
+      })()}
 
       {/* All 7 ICDL Skills in One Compact 2-Column Grid (No Scrolling) */}
       <section className="space-y-2">
