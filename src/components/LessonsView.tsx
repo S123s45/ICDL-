@@ -37,6 +37,7 @@ import { DifficultyLevel, MAX_VIDEOS_PER_LESSON, SkillModuleId } from '../types/
 import { LEVEL_LABELS, toPersianDigits, translateEnglishTextOffline } from '../utils/assets';
 import { ChapterExamModal } from './ChapterExamView';
 import { HighlightText, OfflineCachedBadge, OfflineTranslateButton, ResilientImage } from './CommonUI';
+import { GeminiSpeakButton, GeminiTranslatorBox } from './GeminiTranslatorCard';
 import { HorizontalPager } from './HorizontalPager';
 import { InlineOfflineVideoPlayer } from './InlineOfflineVideoPlayer';
 
@@ -356,6 +357,12 @@ export const LessonsView: React.FC = () => {
         </div>
       </div>
 
+      {/* Collapsible Smart Gemini Translator & Natural Persian TTS Box */}
+      <GeminiTranslatorBox
+        defaultText={currentLesson.englishSummary || currentLesson.title}
+        contextTitle={currentLesson.title}
+      />
+
       {/* Horizontal 4-Part Lesson Reader */}
       <article className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 dark:border-slate-800 dark:bg-slate-900 space-y-5">
         <header className="border-b border-slate-200 pb-3.5 dark:border-slate-800">
@@ -480,11 +487,18 @@ export const LessonsView: React.FC = () => {
                       <span className="text-[11px] font-bold text-sky-900 dark:text-sky-200">
                         {isSummaryTranslated ? 'ترجمه فارسی روان (۱۰۰٪ آفلاین):' : 'راهنمای انگلیسی خلاصه درس:'}
                       </span>
-                      <OfflineTranslateButton
-                        isTranslated={isSummaryTranslated}
-                        onToggle={toggleSummaryTranslation}
-                        compact
-                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <OfflineTranslateButton
+                          isTranslated={isSummaryTranslated}
+                          onToggle={toggleSummaryTranslation}
+                          compact
+                        />
+                        <GeminiSpeakButton
+                          buttonKey={`summary-tts-${currentLesson.id}`}
+                          text={currentLesson.englishSummary || currentLesson.persianTranslationNote || ''}
+                          compact
+                        />
+                      </div>
                     </div>
                     {isSummaryTranslated ? (
                       <div className="space-y-1.5 text-xs sm:text-sm leading-7 text-sky-950 dark:text-sky-100">
@@ -576,11 +590,19 @@ export const LessonsView: React.FC = () => {
                                 <HighlightText text={step.englishTerm} query={searchHighlightQuery} />
                               </div>
                             )}
-                            <OfflineTranslateButton
-                              isTranslated={isStepTranslated}
-                              onToggle={toggleStepTranslation}
-                              compact
-                            />
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <OfflineTranslateButton
+                                isTranslated={isStepTranslated}
+                                onToggle={toggleStepTranslation}
+                                compact
+                              />
+                              <GeminiSpeakButton
+                                buttonKey={`step-tts-${currentLesson.id}-${idx}`}
+                                text={step.englishTerm}
+                                label="ترجمه و پخش صوتی"
+                                compact
+                              />
+                            </div>
                           </div>
                         </div>
                       );
@@ -891,11 +913,18 @@ export const LessonsView: React.FC = () => {
                       <Globe className="h-4 w-4 shrink-0 text-sky-700 dark:text-sky-400" />
                       <span>📘 {microsoftGuide.title}</span>
                     </div>
-                    <OfflineTranslateButton
-                      isTranslated={isMsTranslated}
-                      onToggle={toggleMsTranslation}
-                      compact
-                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <OfflineTranslateButton
+                        isTranslated={isMsTranslated}
+                        onToggle={toggleMsTranslation}
+                        compact
+                      />
+                      <GeminiSpeakButton
+                        buttonKey={`ms-tts-${currentLesson.id}`}
+                        text={microsoftGuide.englishOverview}
+                        compact
+                      />
+                    </div>
                   </div>
 
                   {/* Overview Card (English + Offline Persian Toggle) */}

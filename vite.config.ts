@@ -8,6 +8,25 @@ import { VitePWA } from 'vite-plugin-pwa';
 export default defineConfig(() => {
   return {
     plugins: [
+      {
+        name: 'gemini-translate-speak-dev-api',
+        apply: 'serve',
+        configureServer(server) {
+          server.middlewares.use('/api/gemini/translate-and-speak', async (req, res) => {
+            try {
+              const { handleTranslateAndSpeak } = await import('./server/geminiRoute.ts');
+              await handleTranslateAndSpeak(req, res);
+            } catch (err) {
+              console.error('[Dev Gemini API error]', err);
+              if (!res.headersSent) {
+                res.statusCode = 500;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ error: 'خطا در اجرای سرویس ترجمه و صدای هوشمند سرور.' }));
+              }
+            }
+          });
+        },
+      },
       react(),
       tailwindcss(),
       VitePWA({
@@ -49,9 +68,13 @@ export default defineConfig(() => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2}'],
           globIgnores: ['**/app-version.json', '**/ICDL-Academy-Offline.html'],
-          navigateFallbackDenylist: [/^\/__\/auth/],
+          navigateFallbackDenylist: [/^\/__\/auth/, /^\/api\//],
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           runtimeCaching: [
+            {
+              urlPattern: /\/api\/.*/i,
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: /\/__\/auth\/.*/i,
               handler: 'NetworkOnly',
