@@ -331,6 +331,210 @@ const PHRASE_TRANSLATION_PAIRS: [RegExp, string][] = [
   [/Viewer/gi, 'فقط بیننده'],
   [/Commenter/gi, 'نظرگذار'],
   [/Editor/gi, 'ویرایشگر'],
+  // ===== Expanded ICDL 7-Skill Phrases, Ribbon Commands & Formulas =====
+  [/Conditional Formatting/gi, 'قالب‌بندی شرطی'],
+  [/Data Validation/gi, 'اعتبارسنجی داده‌ها'],
+  [/Text Wrapping/gi, 'شکستن خودکار متن در سلول'],
+  [/Wrap Text/gi, 'شکستن متن / التفاف متن'],
+  [/Merge & Center/gi, 'ادغام و وسط‌چین کردن'],
+  [/Orientation/gi, 'جهت صفحه (عمودی / افقی)'],
+  [/Portrait/gi, 'عمودی (Portrait)'],
+  [/Landscape/gi, 'افقی (Landscape)'],
+  [/Line Spacing/gi, 'فاصله بین خطوط'],
+  [/Bullets & Numbering/gi, 'نشانه‌گذاری و شماره‌گذاری فهرست'],
+  [/Track Changes/gi, 'پیگیری تغییرات سند'],
+  [/Update Table/gi, 'به‌روزرسانی فهرست مطالب'],
+  [/Insert Citation/gi, 'درج ارجاع و منبع'],
+  [/Watermark/gi, 'نقش پس‌زمینه (واترمارک)'],
+  [/Page Border/gi, 'کادر دور صفحه'],
+  [/Page Color/gi, 'رنگ پس‌زمینه صفحه'],
+  [/Drop Cap/gi, 'حرف آغازین بزرگ'],
+  [/Find & Select/gi, 'جستجو و انتخاب'],
+  [/Sort & Filter/gi, 'مرتب‌سازی و فیلتر'],
+  [/PivotTable|Pivot Table/gi, 'جدول محوری (خلاصه‌سازی داده)'],
+  [/Sparklines/gi, 'نمودارهای کوچک درون‌سلولی'],
+  [/Cell Styles/gi, 'سبک‌های آماده سلول'],
+  [/Format as Table/gi, 'قالب‌بندی به شکل جدول'],
+  [/Number Format/gi, 'قالب عددی سلول'],
+  [/Accounting/gi, 'حسابداری (مالی)'],
+  [/Currency/gi, 'ارز / واحد پول'],
+  [/Percentage/gi, 'درصد (٪)'],
+  [/Comma Style/gi, 'جداکننده هزارگان'],
+  [/Increase Decimal/gi, 'افزایش رقم اعشار'],
+  [/Decrease Decimal/gi, 'کاهش رقم اعشار'],
+  [/Remove Duplicates/gi, 'حذف ردیف‌های تکراری'],
+  [/Text to Columns/gi, 'تقسیم متن به چند ستون'],
+  [/Flash Fill/gi, 'پر کردن هوشمند الگو'],
+  [/Goal Seek/gi, 'یافتن مقدار هدف'],
+  [/Data Labels/gi, 'برچسب‌های عددی روی نمودار'],
+  [/Legend/gi, 'راهنمای رنگ نمودار'],
+  [/Axis Title/gi, 'عنوان محور نمودار'],
+  [/Gridlines/gi, 'خطوط راهنمای شبکه'],
+  [/Print Area/gi, 'محدوده مشخص چاپ'],
+  [/Fit Sheet on One Page/gi, 'جا دادن کل کاربرگ در یک صفحه'],
+  [/Slide Layout/gi, 'چیدمان اسلاید'],
+  [/Slide Transition/gi, 'جلوه گذار بین اسلایدها'],
+  [/Transitions/gi, 'جلوه‌های گذار اسلاید'],
+  [/Animations/gi, 'انیمیشن‌های اشیاء'],
+  [/Animation Pane/gi, 'پنجره مدیریت انیمیشن‌ها'],
+  [/Trigger/gi, 'اجرای مشروط با کلیک'],
+  [/Action Button/gi, 'دکمه عملیاتی تعاملی'],
+  [/Presenter View/gi, 'نمای ویژه سخنران'],
+  [/Rehearse Timings/gi, 'تمرین و زمان‌بندی ارائه'],
+  [/Eyedropper/gi, 'قطره‌چکان انتخاب رنگ'],
+  [/Shape Fill/gi, 'رنگ درون شکل'],
+  [/Shape Outline/gi, 'رنگ و ضخامت خط دور شکل'],
+  [/Shape Effects/gi, 'سایه و جلوه شکل'],
+  [/Bring to Front/gi, 'آوردن به جلوترین لایه'],
+  [/Send to Back/gi, 'بردن به پشت‌ترین لایه'],
+  [/Group Objects/gi, 'گروه‌بندی اشیاء'],
+  [/Crop to Shape/gi, 'برش تصویر درون شکل'],
+  [/Remove Background/gi, 'حذف پس‌زمینه تصویر'],
+  [/SmartArt/gi, 'نمودار گرافیکی هوشمند (SmartArt)'],
+  [/Handouts/gi, 'جزوه چاپی چند اسلاید در صفحه'],
+  [/Reading View/gi, 'نمای مطالعه'],
+  [/Normal View/gi, 'نمای عادی طراحی'],
+  [/Table Design/gi, 'طراحی ساختار جدول'],
+  [/Query Design/gi, 'طراحی پرس‌وجو'],
+  [/Query Wizard/gi, 'جادوگر ساخت پرس‌وجو'],
+  [/Relationship/gi, 'رابطه بین جداول'],
+  [/Relationships/gi, 'روابط میان جدول‌ها'],
+  [/One-to-Many/gi, 'رابطه یک‌به‌چند'],
+  [/Many-to-Many/gi, 'رابطه چندبه‌چند'],
+  [/One-to-One/gi, 'رابطه یک‌به‌یک'],
+  [/Field Size/gi, 'حداکثر طول مجاز فیلد'],
+  [/Default Value/gi, 'مقدار پیش‌فرض خودکار'],
+  [/Indexed/gi, 'شاخص‌گذاری‌شده برای جستجوی سریع'],
+  [/Lookup Wizard/gi, 'لیست انتخاب کشویی از جدول دیگر'],
+  [/Long Text/gi, 'متن طولانی (توضیحات)'],
+  [/Date\/Time/gi, 'تاریخ و ساعت'],
+  [/Yes\/No/gi, 'بله / خیر (منطقی)'],
+  [/Navigation Pane/gi, 'نوار پیمایش اشیاء پایگاه داده'],
+  [/Compact and Repair/gi, 'فشرده‌سازی و ترمیم پایگاه داده'],
+  [/Switchboard/gi, 'صفحه اصلی منوی اکسس'],
+  [/Print Preview/gi, 'پیش‌نمایش پیش از چاپ'],
+  [/File Extension/gi, 'پسوند فایل'],
+  [/Control Panel/gi, 'پانل کنترل تنظیمات'],
+  [/Task Manager/gi, 'مدیریت برنامه‌ها و پردازش‌ها'],
+  [/Device Manager/gi, 'مدیریت سخت‌افزارها'],
+  [/Disk Cleanup/gi, 'پاکسازی فایل‌های اضافی دیسک'],
+  [/Defragment/gi, 'یکپارچه‌سازی دیسک'],
+  [/Screen Resolution/gi, 'وضوح تصویر نمایشگر'],
+  [/Display Scaling/gi, 'مقیاس بزرگ‌نمایی نمایشگر'],
+  [/Night Light/gi, 'نور گرم شبانه محافظ چشم'],
+  [/Airplane Mode/gi, 'حالت پرواز'],
+  [/Wi-Fi/gi, 'شبکه بی‌سیم وای‌فای'],
+  [/Bluetooth/gi, 'بلوتوث'],
+  [/Clipboard/gi, 'حافظه موقت کپی (کلیپ‌بورد)'],
+  [/Snipping Tool/gi, 'ابزار برش تصویر از صفحه'],
+  [/Compression|Compress/gi, 'فشرده‌سازی'],
+  [/Extract All/gi, 'خارج کردن فایل‌ها از حالت فشرده'],
+  [/Hidden Files/gi, 'فایل‌های مخفی سیستم'],
+  [/Read-only/gi, 'فقط خواندنی (بدون اجازه تغییر)'],
+  [/Wildcard/gi, 'کاراکتر جایگزین جستجو (* و ?)'],
+  [/Folder Hierarchy/gi, 'ساختار درختی پوشه‌ها'],
+  [/Peripheral/gi, 'دستگاه جانبی'],
+  [/Scanner/gi, 'اسکنر (ورودی تصویر)'],
+  [/Webcam/gi, 'دوربین وب (وب‌کم)'],
+  [/Speakers/gi, 'بلندگوها'],
+  [/Monitor/gi, 'صفحه نمایش (مانیتور)'],
+  [/Printer/gi, 'چاپگر (پرینتر)'],
+  [/Hard Drive|HDD/gi, 'هارد دیسک مکانیکی'],
+  [/SSD/gi, 'حافظه پرسرعت SSD'],
+  [/USB/gi, 'درگاه فلش و تجهیزات جانبی'],
+  [/HDMI/gi, 'کابل انتقال تصویر و صدا (HDMI)'],
+  [/Search Engine/gi, 'موتور جستجو'],
+  [/Search Operator/gi, 'عملگر جستجوی حرفه‌ای'],
+  [/URL/gi, 'نشانی اینترنتی وب‌سایت'],
+  [/Domain Name|Domain/gi, 'نام دامنه وب‌سایت'],
+  [/HTTPS/gi, 'پروتکل امن و رمزنگاری‌شده وب'],
+  [/Cookie|Cookies/gi, 'کوکی‌ها (فایل‌های کوچک اطلاعات مرور)'],
+  [/Cache/gi, 'حافظه پنهان مرورگر'],
+  [/Popup|Pop-up/gi, 'پنجره بازشو (پاپ‌آپ)'],
+  [/Firewall/gi, 'دیواره آتش (محافظ شبکه)'],
+  [/Antivirus/gi, 'آنتی‌ویروس'],
+  [/Encryption/gi, 'رمزنگاری اطلاعات'],
+  [/Spam|Junk/gi, 'هرزنامه (ایمیل ناخواسته)'],
+  [/Signature/gi, 'امضای دیجیتال یا متنی ایمیل'],
+  [/Out of Office/gi, 'پاسخ خودکار در زمان عدم حضور'],
+  [/Carbon Copy|CC/gi, 'رونوشت آشکار (CC)'],
+  [/Blind Carbon Copy|BCC/gi, 'رونوشت مخفی (BCC)'],
+  [/Subject/gi, 'موضوع ایمیل'],
+  [/Recurring Event/gi, 'رویداد تکرارشونده در تقویم'],
+  [/Time Zone/gi, 'منطقه زمانی'],
+  [/Mute Mic|Mute/gi, 'بی‌صدا کردن میکروفن'],
+  [/Share Screen/gi, 'اشتراک‌گذاری صفحه‌نمایش'],
+  [/Share Window/gi, 'اشتراک‌گذاری فقط یک پنجره'],
+  [/Backup/gi, 'نسخه پشتیبان'],
+  [/Restore/gi, 'بازیابی'],
+  [/Sync|Syncing/gi, 'همگام‌سازی خودکار'],
+  [/Offline Access/gi, 'دسترسی بدون اینترنت'],
+  [/Restricted/gi, 'محدود فقط به افراد مجاز'],
+  [/Anyone with the link/gi, 'هر کسی که لینک را دارد'],
+  [/Make available offline/gi, 'ذخیره برای دسترسی آفلاین'],
+  [/Password Manager/gi, 'مدیریت‌کننده رمزهای عبور'],
+  [/Ergonomics/gi, 'ارگونومی و سلامت کار با رایانه'],
+  // ===== Common Words for Custom Sentence Word-by-Word Fallback =====
+  [/\bhighlights\b/gi, 'برجسته می‌کند'],
+  [/\bhighlight\b/gi, 'برجسته کردن'],
+  [/\bcells\b/gi, 'سلول‌ها'],
+  [/\bcell\b/gi, 'سلول'],
+  [/\bbased on\b/gi, 'بر اساس'],
+  [/\brules\b/gi, 'قوانین'],
+  [/\brule\b/gi, 'قانون'],
+  [/\bcreate\b/gi, 'ایجاد'],
+  [/\bopen\b/gi, 'باز کردن'],
+  [/\bclose\b/gi, 'بستن'],
+  [/\bsave\b/gi, 'ذخیره'],
+  [/\bdelete\b/gi, 'حذف'],
+  [/\brename\b/gi, 'تغییر نام'],
+  [/\bcopy\b/gi, 'کپی'],
+  [/\bpaste\b/gi, 'جایگذاری'],
+  [/\bcut\b/gi, 'برش'],
+  [/\bmove\b/gi, 'جابه‌جایی'],
+  [/\bselect\b/gi, 'انتخاب'],
+  [/\bformat\b/gi, 'قالب‌بندی'],
+  [/\bfont\b/gi, 'قلم (فونت)'],
+  [/\bcolor\b/gi, 'رنگ'],
+  [/\bsize\b/gi, 'اندازه'],
+  [/\btable\b/gi, 'جدول'],
+  [/\bchart\b/gi, 'نمودار'],
+  [/\bslide\b/gi, 'اسلاید'],
+  [/\bfolder\b/gi, 'پوشه'],
+  [/\bfiles\b/gi, 'فایل‌ها'],
+  [/\bfile\b/gi, 'فایل'],
+  [/\bdocument\b/gi, 'سند'],
+  [/\breport\b/gi, 'گزارش'],
+  [/\bform\b/gi, 'فرم'],
+  [/\bfield\b/gi, 'فیلد'],
+  [/\brecord\b/gi, 'رکورد'],
+  [/\brow\b/gi, 'سطر'],
+  [/\brows\b/gi, 'سطرها'],
+  [/\bcolumn\b/gi, 'ستون'],
+  [/\bcolumns\b/gi, 'ستون‌ها'],
+  [/\bprint\b/gi, 'چاپ'],
+  [/\bsearch\b/gi, 'جستجو'],
+  [/\bfilter\b/gi, 'فیلتر'],
+  [/\bsort\b/gi, 'مرتب‌سازی'],
+  [/\bshare\b/gi, 'اشتراک‌گذاری'],
+  [/\bprotect\b/gi, 'محافظت'],
+  [/\bsecurity\b/gi, 'امنیت'],
+  [/\bprivacy\b/gi, 'حریم خصوصی'],
+  [/\bnetwork\b/gi, 'شبکه'],
+  [/\binternet\b/gi, 'اینترنت'],
+  [/\bemail\b/gi, 'ایمیل'],
+  [/\bbrowser\b/gi, 'مرورگر'],
+  [/\bkeyboard\b/gi, 'صفحه‌کلید'],
+  [/\bmouse\b/gi, 'ماوس'],
+  [/\bscreen\b/gi, 'صفحه‌نمایش'],
+  [/\bdesktop\b/gi, 'میز کار'],
+  [/\bwindow\b/gi, 'پنجره'],
+  [/\bbutton\b/gi, 'دکمه'],
+  [/\bmenu\b/gi, 'منو'],
+  [/\busing\b/gi, 'با استفاده از'],
+  [/\bwith\b/gi, 'با'],
+  [/\band\b/gi, 'و'],
+  [/\bin\b/gi, 'در'],
 ];
 
 const KEY_PERSIAN_LABELS: Record<string, string> = {
@@ -362,28 +566,47 @@ export function translateShortcutKeyOffline(keyLabel: string): string {
   return `کلید ${trimmed}`;
 }
 
-export function translateEnglishTextOffline(text: string): string {
-  if (!text) return '';
+export function findExactOfflineTranslation(text: string): string | null {
+  if (!text) return null;
   const trimmed = text.trim();
-  if (!trimmed) return '';
-
-  // 1. Exact Built-in Dictionary Match (100% fluent Persian)
+  if (!trimmed) return null;
   if (EXACT_PERSIAN_DICTIONARY[trimmed]) {
     return EXACT_PERSIAN_DICTIONARY[trimmed];
   }
-
-  // 2. Case-insensitive / whitespace-normalized dictionary lookup
   const normalized = trimmed.replace(/\s+/g, ' ').toLowerCase();
   for (const [key, value] of Object.entries(EXACT_PERSIAN_DICTIONARY)) {
     if (key.replace(/\s+/g, ' ').toLowerCase() === normalized) {
       return value;
     }
   }
+  return null;
+}
 
-  // 3. Phrase-by-phrase built-in ICDL terminology translation fallback
+export function translateEnglishTextOffline(text: string): string {
+  if (!text) return '';
+  const trimmed = text.trim();
+  if (!trimmed) return '';
+
+  // 1. Exact Built-in Dictionary Match (100% fluent Persian)
+  const exact = findExactOfflineTranslation(trimmed);
+  if (exact) {
+    return exact;
+  }
+
+  // 2. Phrase-by-phrase & word-by-word built-in ICDL terminology translation fallback
   let out = trimmed;
   for (const [pattern, replacement] of PHRASE_TRANSLATION_PAIRS) {
     out = out.replace(pattern, replacement);
   }
   return out;
+}
+
+export function registerOfflineTranslationPairs(pairs: Array<{ en: string; fa: string }>): void {
+  for (const item of pairs) {
+    const en = item.en?.trim();
+    const fa = item.fa?.trim();
+    if (en && fa && !EXACT_PERSIAN_DICTIONARY[en]) {
+      EXACT_PERSIAN_DICTIONARY[en] = fa;
+    }
+  }
 }

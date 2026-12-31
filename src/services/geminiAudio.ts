@@ -1,26 +1,62 @@
-export const OFFLINE_TTS_MESSAGE =
-  'برای استفاده از ترجمه و صدای هوشمند فارسی لطفاً اینترنت خود را روشن کنید';
+import { MICROSOFT_OFFICIAL_GUIDES } from '../data/microsoftGuides';
+import {
+  findExactOfflineTranslation,
+  registerOfflineTranslationPairs,
+  translateEnglishTextOffline,
+} from '../utils/offlineTranslations';
+import { getCachedAudioClip, saveCachedAudioClip } from './audioCache';
 
-export type GeminiAudioStatus = 'idle' | 'loading' | 'playing' | 'error';
+// Auto-register all official Microsoft Guide English/Persian pairs into the offline bank.
+try {
+  const pairs: Array<{ en: string; fa: string }> = [];
+  for (const guide of Object.values(MICROSOFT_OFFICIAL_GUIDES)) {
+    if (guide.englishOverview && guide.persianOverview) {
+      pairs.push({ en: guide.englishOverview, fa: guide.persianOverview });
+    }
+    for (const topic of guide.officialTopics) {
+      if (topic.en && topic.fa) {
+        pairs.push({ en: topic.en, fa: topic.fa });
+      }
+    }
+  }
+  registerOfflineTranslationPairs(pairs);
+} catch {
+  // ignore in restricted environments
+}
+
+export const OFFLINE_AUDIO_NOTICE = 'حالت آفلاین: پخش صوتی محلی فعال است';
+export const CACHED_AUDIO_NOTICE = 'در حال پخش صدای فارسی ذخیره‌شده در حافظه آفلاین';
+export const ONLINE_AUDIO_NOTICE = 'در حال پخش صدای طبیعی فارسی (آنلاین)';
+
+export type GeminiAudioStatus = 'idle' | 'loading' | 'playing';
+export type AudioSourceKind = 'none' | 'offline-text' | 'local-tts' | 'cache' | 'gemini';
 
 export interface GeminiTranslateSpeakResult {
   translatedText: string;
-  audioBase64: string | null;
-  mimeType: string | null;
+  audioPlayed: boolean;
+  source: AudioSourceKind;
+  notice?: string;
 }
 
-const MAX_CACHE_ENTRIES = 25;
-const resultCache = new Map<string, GeminiTranslateSpeakResult>();
+const REQUEST_TIMEOUT_MS = 8500;
 
 let activeAudioEl: HTMLAudioElement | null = null;
 let activeObjectUrl: string | null = null;
 let activeKey: string | null = null;
 let activeAbort: AbortController | null = null;
+let activeTimeout: ReturnType<typeof setTimeout> | null = null;
 
-type Listener = (state: { key: string | null; status: GeminiAudioStatus; message?: string }) => void;
+type AudioStateEvent = {
+  key: string | null;
+  status: GeminiAudioStatus;
+  source?: AudioSourceKind;
+  notice?: string;
+};
+
+type Listener = (state: AudioStateEvent) => void;
 const listeners = new Set<Listener>();
 
-function emit(state: { key: string | null; status: GeminiAudioStatus; message?: string }) {
+function emit(state: AudioStateEvent) {
   listeners.forEach((fn) => {
     try {
       fn(state);
@@ -51,7 +87,31 @@ export function isOfflineForGemini(): boolean {
   return false;
 }
 
+export function getInstantOfflineTranslation(rawText: string, fallbackPersian?: string): {
+  translatedText: string;
+  isExact: boolean;
+} {
+  const clean = rawText.trim();
+  if (!clean) return { translatedText: '', isExact: false };
+
+  if (fallbackPersian && fallbackPersian.trim()) {
+    return { translatedText: fallbackPersian.trim(), isExact: true };
+  }
+
+  const exact = findExactOfflineTranslation(clean);
+  if (exact) {
+    return { translatedText: exact, isExact: true };
+  }
+
+  const translated = translateEnglishTextOffline(clean);
+  return { translatedText: translated || clean, isExact: false };
+}
+
 export function stopGeminiAudio(): void {
+  if (activeTimeout) {
+    clearTimeout(activeTimeout);
+    activeTimeout = null;
+  }
   if (activeAbort) {
     try {
       activeAbort.abort();
@@ -78,10 +138,17 @@ export function stopGeminiAudio(): void {
     }
     activeObjectUrl = null;
   }
+  try {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+  } catch {
+    // ignore
+  }
   const prevKey = activeKey;
   activeKey = null;
   if (prevKey !== null) {
-    emit({ key: null, status: 'idle' });
+    emit({ key: null, status: 'idle', source: 'none' });
   }
 }
 
@@ -94,104 +161,16 @@ function base64ToAudioBlob(base64: string, mimeType: string): Blob {
   return new Blob([bytes], { type: mimeType || 'audio/wav' });
 }
 
-function setCache(cacheKey: string, value: GeminiTranslateSpeakResult) {
-  if (resultCache.has(cacheKey)) {
-    resultCache.delete(cacheKey);
-  } else if (resultCache.size >= MAX_CACHE_ENTRIES) {
-    const oldest = resultCache.keys().next().value;
-    if (oldest) resultCache.delete(oldest);
-  }
-  resultCache.set(cacheKey, value);
-}
-
-export async function translateAndSpeakPersian(
-  rawText: string,
-  options?: {
-    key?: string;
-    mode?: 'translate_and_speak' | 'translate_only' | 'speak_only';
-    voice?: 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
-    playAudio?: boolean;
-  }
-): Promise<GeminiTranslateSpeakResult> {
-  const text = rawText.trim();
-  const key = options?.key || text.slice(0, 64);
-  const mode = options?.mode || 'translate_and_speak';
-  const voice = options?.voice || 'Kore';
-  const shouldPlay = options?.playAudio !== false && mode !== 'translate_only';
-
-  if (!text) {
-    throw new Error('لطفاً متنی برای ترجمه یا پخش صوتی وارد کنید.');
-  }
-
-  if (isOfflineForGemini()) {
-    emit({ key, status: 'error', message: OFFLINE_TTS_MESSAGE });
-    throw new Error(OFFLINE_TTS_MESSAGE);
-  }
-
-  stopGeminiAudio();
-  activeKey = key;
-  emit({ key, status: 'loading' });
-
-  const cacheKey = `${mode}::${voice}::${text}`;
-  let payload = resultCache.get(cacheKey);
-
-  if (!payload) {
-    const controller = new AbortController();
-    activeAbort = controller;
-
-    let response: Response;
+function playWavBase64(
+  key: string,
+  base64: string,
+  mimeType: string,
+  source: 'cache' | 'gemini',
+  notice: string
+): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
     try {
-      response = await fetch('/api/gemini/translate-and-speak', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, mode, voice }),
-        signal: controller.signal,
-      });
-    } catch (err) {
-      if (activeAbort === controller) activeAbort = null;
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        emit({ key: null, status: 'idle' });
-        throw err;
-      }
-      emit({ key, status: 'error', message: OFFLINE_TTS_MESSAGE });
-      throw new Error(OFFLINE_TTS_MESSAGE);
-    }
-
-    if (activeAbort === controller) activeAbort = null;
-
-    let data: {
-      translatedText?: string;
-      audioBase64?: string | null;
-      mimeType?: string | null;
-      error?: string;
-    } = {};
-
-    try {
-      data = (await response.json()) as typeof data;
-    } catch {
-      // ignore non-JSON fallback
-    }
-
-    if (!response.ok) {
-      const msg =
-        response.status === 0 || response.status === 404
-          ? OFFLINE_TTS_MESSAGE
-          : data.error || 'خطا در دریافت ترجمه و صدای هوشمند فارسی.';
-      emit({ key, status: 'error', message: msg });
-      throw new Error(msg);
-    }
-
-    payload = {
-      translatedText: (data.translatedText || text).trim(),
-      audioBase64: data.audioBase64 || null,
-      mimeType: data.mimeType || 'audio/wav',
-    };
-    setCache(cacheKey, payload);
-  }
-
-  if (shouldPlay && payload.audioBase64) {
-    try {
-      const blob = base64ToAudioBlob(payload.audioBase64, payload.mimeType || 'audio/wav');
+      const blob = base64ToAudioBlob(base64, mimeType);
       const objectUrl = URL.createObjectURL(blob);
       const audio = new Audio(objectUrl);
       activeAudioEl = audio;
@@ -206,20 +185,226 @@ export async function translateAndSpeakPersian(
       audio.onerror = () => {
         if (activeAudioEl === audio) {
           stopGeminiAudio();
-          emit({ key, status: 'error', message: 'پخش فایل صوتی در این مرورگر انجام نشد.' });
         }
+        resolve(false);
       };
 
-      emit({ key, status: 'playing' });
-      await audio.play();
+      emit({ key, status: 'playing', source, notice });
+      void audio
+        .play()
+        .then(() => resolve(true))
+        .catch(() => {
+          if (activeAudioEl === audio) {
+            stopGeminiAudio();
+          }
+          resolve(false);
+        });
     } catch {
-      stopGeminiAudio();
-      emit({ key, status: 'error', message: 'برای پخش صدا، دوباره روی دکمه پخش بزنید.' });
+      resolve(false);
     }
-  } else {
-    activeKey = null;
-    emit({ key: null, status: 'idle' });
+  });
+}
+
+function speakWithLocalBrowser(key: string, textToRead: string, rawFallback: string): boolean {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window) || !window.speechSynthesis) {
+    return false;
   }
 
-  return payload;
+  try {
+    const synth = window.speechSynthesis;
+    synth.cancel();
+
+    const voices = synth.getVoices ? synth.getVoices() : [];
+    const persianVoice = voices.find(
+      (v) => v.lang && (v.lang.toLowerCase().startsWith('fa') || v.name.toLowerCase().includes('persian'))
+    );
+    const englishVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('en'));
+
+    // Prefer Persian speech when Persian voice exists; otherwise read original English if available or Persian default
+    const usePersian = Boolean(persianVoice) || !/[A-Za-z]{3,}/.test(rawFallback);
+    const utteranceText = (usePersian ? textToRead : rawFallback).slice(0, 600);
+    const utter = new SpeechSynthesisUtterance(utteranceText);
+    utter.rate = 0.95;
+
+    if (persianVoice && usePersian) {
+      utter.voice = persianVoice;
+      utter.lang = persianVoice.lang;
+    } else if (!usePersian && englishVoice) {
+      utter.voice = englishVoice;
+      utter.lang = englishVoice.lang;
+    } else {
+      utter.lang = usePersian ? 'fa-IR' : 'en-US';
+    }
+
+    activeKey = key;
+    utter.onend = () => {
+      if (activeKey === key) {
+        activeKey = null;
+        emit({ key: null, status: 'idle', source: 'none' });
+      }
+    };
+    utter.onerror = () => {
+      if (activeKey === key) {
+        activeKey = null;
+        emit({ key, status: 'idle', source: 'local-tts', notice: OFFLINE_AUDIO_NOTICE });
+      }
+    };
+
+    emit({ key, status: 'playing', source: 'local-tts', notice: OFFLINE_AUDIO_NOTICE });
+    synth.speak(utter);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function translateAndSpeakPersian(
+  rawText: string,
+  options?: {
+    key?: string;
+    voice?: 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
+    fallbackPersian?: string;
+    playAudio?: boolean;
+    onInstantTranslation?: (translatedText: string, isExact: boolean) => void;
+  }
+): Promise<GeminiTranslateSpeakResult> {
+  const text = rawText.trim();
+  const key = options?.key || text.slice(0, 64);
+  const voice = options?.voice || 'Kore';
+  const shouldPlay = options?.playAudio !== false;
+
+  if (!text) {
+    return { translatedText: '', audioPlayed: false, source: 'none' };
+  }
+
+  // 1. INSTANT Offline-First Translation (0ms, zero internet/VPN wait)
+  const offline = getInstantOfflineTranslation(text, options?.fallbackPersian);
+  if (options?.onInstantTranslation) {
+    options.onInstantTranslation(offline.translatedText, offline.isExact);
+  }
+
+  if (!shouldPlay) {
+    return {
+      translatedText: offline.translatedText,
+      audioPlayed: false,
+      source: 'offline-text',
+      notice: offline.isExact ? 'ترجمه دقیق از بانک آفلاین داخلی' : 'ترجمه فوری از دیکشنری آفلاین داخلی',
+    };
+  }
+
+  stopGeminiAudio();
+  activeKey = key;
+  emit({ key, status: 'loading', source: 'offline-text' });
+
+  // 2. Check persistent IndexedDB audio cache first (instant offline natural Persian WAV!)
+  const cached = await getCachedAudioClip(text, voice);
+  if (cached && cached.audioBase64) {
+    const finalText = cached.translatedText || offline.translatedText;
+    if (options?.onInstantTranslation && finalText !== offline.translatedText) {
+      options.onInstantTranslation(finalText, true);
+    }
+    const ok = await playWavBase64(key, cached.audioBase64, cached.mimeType, 'cache', CACHED_AUDIO_NOTICE);
+    if (ok) {
+      return {
+        translatedText: finalText,
+        audioPlayed: true,
+        source: 'cache',
+        notice: CACHED_AUDIO_NOTICE,
+      };
+    }
+  }
+
+  // 3. Try online server-side Gemini proxy if online and not running via file:/content:
+  if (!isOfflineForGemini()) {
+    const controller = new AbortController();
+    activeAbort = controller;
+    activeTimeout = setTimeout(() => {
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+    }, REQUEST_TIMEOUT_MS);
+
+    try {
+      const response = await fetch('/api/gemini/translate-and-speak', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: offline.isExact ? offline.translatedText : text,
+          mode: offline.isExact ? 'speak_only' : 'translate_and_speak',
+          voice,
+        }),
+        signal: controller.signal,
+      });
+
+      if (activeTimeout) {
+        clearTimeout(activeTimeout);
+        activeTimeout = null;
+      }
+      if (activeAbort === controller) {
+        activeAbort = null;
+      }
+
+      if (response.ok) {
+        const data = (await response.json()) as {
+          translatedText?: string;
+          audioBase64?: string | null;
+          mimeType?: string | null;
+        };
+
+        const finalText = offline.isExact
+          ? offline.translatedText
+          : (data.translatedText || offline.translatedText).trim();
+
+        if (options?.onInstantTranslation && finalText) {
+          options.onInstantTranslation(finalText, true);
+        }
+
+        if (data.audioBase64) {
+          // Cache WAV clip persistently in IndexedDB for future offline replay
+          void saveCachedAudioClip(text, finalText, data.audioBase64, data.mimeType || 'audio/wav', voice);
+
+          const ok = await playWavBase64(
+            key,
+            data.audioBase64,
+            data.mimeType || 'audio/wav',
+            'gemini',
+            ONLINE_AUDIO_NOTICE
+          );
+          if (ok) {
+            return {
+              translatedText: finalText,
+              audioPlayed: true,
+              source: 'gemini',
+              notice: ONLINE_AUDIO_NOTICE,
+            };
+          }
+        }
+      }
+    } catch {
+      // Quietly fall through to calm offline local playback (no red/yellow error boxes!)
+      if (activeTimeout) {
+        clearTimeout(activeTimeout);
+        activeTimeout = null;
+      }
+      if (activeAbort === controller) {
+        activeAbort = null;
+      }
+    }
+  }
+
+  // 4. Calm Offline-First Fallback: Local browser speechSynthesis + large readable Persian text
+  const spokeLocally = speakWithLocalBrowser(key, offline.translatedText, text);
+  if (!spokeLocally) {
+    activeKey = null;
+    emit({ key, status: 'idle', source: 'local-tts', notice: OFFLINE_AUDIO_NOTICE });
+  }
+
+  return {
+    translatedText: offline.translatedText,
+    audioPlayed: spokeLocally,
+    source: 'local-tts',
+    notice: OFFLINE_AUDIO_NOTICE,
+  };
 }

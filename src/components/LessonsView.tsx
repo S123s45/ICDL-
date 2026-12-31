@@ -360,6 +360,7 @@ export const LessonsView: React.FC = () => {
       {/* Collapsible Smart Gemini Translator & Natural Persian TTS Box */}
       <GeminiTranslatorBox
         defaultText={currentLesson.englishSummary || currentLesson.title}
+        defaultPersian={currentLesson.persianTranslationNote || currentLesson.summary}
         contextTitle={currentLesson.title}
       />
 
@@ -496,6 +497,7 @@ export const LessonsView: React.FC = () => {
                         <GeminiSpeakButton
                           buttonKey={`summary-tts-${currentLesson.id}`}
                           text={currentLesson.englishSummary || currentLesson.persianTranslationNote || ''}
+                          fallbackPersian={fluentPersianSummary}
                           compact
                         />
                       </div>
@@ -599,6 +601,7 @@ export const LessonsView: React.FC = () => {
                               <GeminiSpeakButton
                                 buttonKey={`step-tts-${currentLesson.id}-${idx}`}
                                 text={step.englishTerm}
+                                fallbackPersian={translatedTerm}
                                 label="ترجمه و پخش صوتی"
                                 compact
                               />
@@ -922,6 +925,7 @@ export const LessonsView: React.FC = () => {
                       <GeminiSpeakButton
                         buttonKey={`ms-tts-${currentLesson.id}`}
                         text={microsoftGuide.englishOverview}
+                        fallbackPersian={microsoftGuide.persianOverview}
                         compact
                       />
                     </div>

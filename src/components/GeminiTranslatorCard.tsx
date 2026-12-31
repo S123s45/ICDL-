@@ -3,23 +3,33 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Database,
+  Globe,
+  Info,
   Languages,
   Loader2,
   Square,
   Volume2,
-  WifiOff,
 } from 'lucide-react';
 import {
+  AudioSourceKind,
   GeminiAudioStatus,
-  OFFLINE_TTS_MESSAGE,
+  OFFLINE_AUDIO_NOTICE,
+  getInstantOfflineTranslation,
   stopGeminiAudio,
   subscribeGeminiAudio,
   translateAndSpeakPersian,
 } from '../services/geminiAudio';
 
+function getNoticeIcon(source: AudioSourceKind) {
+  if (source === 'cache') return <Database className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-700 dark:text-sky-300" />;
+  return <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-700 dark:text-sky-300" />;
+}
+
 export const GeminiSpeakButton: React.FC<{
   text: string;
   buttonKey: string;
+  fallbackPersian?: string;
   label?: string;
   compact?: boolean;
   onTranslated?: (translatedText: string) => void;
@@ -27,25 +37,28 @@ export const GeminiSpeakButton: React.FC<{
 }> = ({
   text,
   buttonKey,
+  fallbackPersian,
   label = 'ترجمه و پخش صوتی به فارسی',
   compact = true,
   onTranslated,
   className = '',
 }) => {
   const [status, setStatus] = useState<GeminiAudioStatus>('idle');
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [source, setSource] = useState<AudioSourceKind>('none');
   const [translatedInline, setTranslatedInline] = useState<string | null>(null);
 
   useEffect(() => {
     const unsubscribe = subscribeGeminiAudio((state) => {
       if (state.key === buttonKey) {
         setStatus(state.status);
-        if (state.status === 'error' && state.message) {
-          setErrorMsg(state.message);
-        } else if (state.status === 'loading' || state.status === 'playing') {
-          setErrorMsg(null);
+        if (state.source) setSource(state.source);
+        if (state.notice) {
+          setNotice(state.notice);
+        } else if (state.status === 'idle' && state.source === 'none') {
+          setNotice(null);
         }
-      } else {
+      } else if (state.key !== buttonKey) {
         setStatus((prev) => (prev === 'loading' || prev === 'playing' ? 'idle' : prev));
       }
     });
@@ -59,22 +72,29 @@ export const GeminiSpeakButton: React.FC<{
       return;
     }
 
-    setErrorMsg(null);
-    try {
-      const res = await translateAndSpeakPersian(text, {
-        key: buttonKey,
-        mode: 'translate_and_speak',
-        playAudio: true,
-      });
-      if (res.translatedText) {
-        setTranslatedInline(res.translatedText);
-        if (onTranslated) onTranslated(res.translatedText);
-      }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      setErrorMsg(err instanceof Error ? err.message : OFFLINE_TTS_MESSAGE);
-      setStatus('error');
+    // Show offline translation IMMEDIATELY before any async work
+    const instant = getInstantOfflineTranslation(text, fallbackPersian);
+    if (instant.translatedText) {
+      setTranslatedInline(instant.translatedText);
+      if (onTranslated) onTranslated(instant.translatedText);
     }
+
+    const res = await translateAndSpeakPersian(text, {
+      key: buttonKey,
+      fallbackPersian,
+      playAudio: true,
+      onInstantTranslation: (translated) => {
+        setTranslatedInline(translated);
+        if (onTranslated) onTranslated(translated);
+      },
+    });
+
+    if (res.translatedText) {
+      setTranslatedInline(res.translatedText);
+      if (onTranslated) onTranslated(res.translatedText);
+    }
+    setSource(res.source);
+    if (res.notice) setNotice(res.notice);
   };
 
   const isBusy = status === 'loading';
@@ -90,9 +110,9 @@ export const GeminiSpeakButton: React.FC<{
           compact ? 'min-h-[30px] px-2.5 py-1 text-[11px]' : 'min-h-[36px] px-3 py-1.5 text-xs'
         } ${
           isPlaying
-            ? 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200'
+            ? 'border-sky-500 bg-sky-100 text-sky-950 hover:bg-sky-200 dark:border-sky-600 dark:bg-sky-900/70 dark:text-sky-100'
             : isBusy
-              ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200'
+              ? 'border-sky-300 bg-sky-50 text-sky-900 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200'
               : 'border-indigo-300 bg-indigo-50 text-indigo-900 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-200 dark:hover:bg-indigo-900/50'
         } ${className}`}
       >
@@ -114,16 +134,19 @@ export const GeminiSpeakButton: React.FC<{
         )}
       </button>
 
-      {errorMsg && (
-        <div className="flex items-start gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] leading-5 text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
-          <WifiOff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
-          <span>{errorMsg}</span>
+      {notice && (
+        <div className="flex items-start gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11px] leading-5 text-sky-900 dark:border-sky-800/80 dark:bg-sky-950/45 dark:text-sky-100">
+          {getNoticeIcon(source)}
+          <span>{notice}</span>
         </div>
       )}
 
       {translatedInline && !onTranslated && (
-        <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-[11px] leading-6 text-indigo-950 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-100">
-          <strong>ترجمه روان فارسی:</strong> {translatedInline}
+        <div className="rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm leading-7 font-medium text-slate-900 dark:border-sky-900 dark:bg-slate-900 dark:text-slate-100">
+          <strong className="block text-[11px] font-bold text-sky-800 dark:text-sky-300 mb-0.5">
+            ترجمه فارسی:
+          </strong>
+          {translatedInline}
         </div>
       )}
     </div>
@@ -132,13 +155,15 @@ export const GeminiSpeakButton: React.FC<{
 
 export const GeminiTranslatorBox: React.FC<{
   defaultText?: string;
+  defaultPersian?: string;
   contextTitle?: string;
-}> = ({ defaultText = '', contextTitle }) => {
+}> = ({ defaultText = '', defaultPersian, contextTitle }) => {
   const [expanded, setExpanded] = useState(false);
   const [inputText, setInputText] = useState(defaultText);
   const [translatedText, setTranslatedText] = useState('');
   const [status, setStatus] = useState<GeminiAudioStatus>('idle');
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [source, setSource] = useState<AudioSourceKind>('none');
+  const [notice, setNotice] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const BOX_KEY = 'lesson-smart-translator-box';
@@ -147,10 +172,11 @@ export const GeminiTranslatorBox: React.FC<{
     const unsubscribe = subscribeGeminiAudio((state) => {
       if (state.key === BOX_KEY) {
         setStatus(state.status);
-        if (state.status === 'error' && state.message) {
-          setErrorMsg(state.message);
-        } else if (state.status === 'loading' || state.status === 'playing') {
-          setErrorMsg(null);
+        if (state.source) setSource(state.source);
+        if (state.notice) {
+          setNotice(state.notice);
+        } else if (state.status === 'idle' && state.source === 'none') {
+          setNotice(null);
         }
       } else {
         setStatus((prev) => (prev === 'loading' || prev === 'playing' ? 'idle' : prev));
@@ -161,27 +187,52 @@ export const GeminiTranslatorBox: React.FC<{
 
   useEffect(() => {
     setInputText(defaultText || '');
+    setTranslatedText('');
+    setNotice(null);
   }, [defaultText]);
+
+  const handleInstantTranslateOnly = () => {
+    const clean = inputText.trim();
+    if (!clean) {
+      setNotice('ابتدا یک عبارت یا جمله انگلیسی یا فارسی وارد کنید.');
+      return;
+    }
+    const hint = clean === defaultText.trim() ? defaultPersian : undefined;
+    const instant = getInstantOfflineTranslation(clean, hint);
+    setTranslatedText(instant.translatedText);
+    setSource('offline-text');
+    setNotice(
+      instant.isExact
+        ? 'ترجمه دقیق بلافاصله از بانک آفلاین داخلی نمایش داده شد.'
+        : 'ترجمه فوری با دیکشنری آفلاین داخلی انجام شد.'
+    );
+  };
 
   const handleTranslateAndSpeak = async () => {
     const clean = inputText.trim();
     if (!clean) {
-      setErrorMsg('لطفاً متن انگلیسی یا فارسی مورد نظر را در کادر بالا وارد کنید.');
+      setNotice('ابتدا یک عبارت یا جمله انگلیسی یا فارسی وارد کنید.');
       return;
     }
-    setErrorMsg(null);
-    try {
-      const res = await translateAndSpeakPersian(clean, {
-        key: BOX_KEY,
-        mode: 'translate_and_speak',
-        playAudio: true,
-      });
-      setTranslatedText(res.translatedText);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      setErrorMsg(err instanceof Error ? err.message : OFFLINE_TTS_MESSAGE);
-      setStatus('error');
-    }
+    const hint = clean === defaultText.trim() ? defaultPersian : undefined;
+
+    // 1. Display offline translation instantly with zero wait
+    const instant = getInstantOfflineTranslation(clean, hint);
+    setTranslatedText(instant.translatedText);
+
+    // 2. Check IndexedDB cache -> try Gemini online proxy -> graceful calm offline fallback
+    const res = await translateAndSpeakPersian(clean, {
+      key: BOX_KEY,
+      fallbackPersian: hint,
+      playAudio: true,
+      onInstantTranslation: (translated) => {
+        setTranslatedText(translated);
+      },
+    });
+
+    setTranslatedText(res.translatedText);
+    setSource(res.source);
+    setNotice(res.notice || OFFLINE_AUDIO_NOTICE);
   };
 
   const handleCopy = async () => {
@@ -208,13 +259,13 @@ export const GeminiTranslatorBox: React.FC<{
         <div className="flex items-center gap-2 min-w-0">
           <Languages className="h-4 w-4 shrink-0 text-indigo-700 dark:text-indigo-300" />
           <span className="truncate text-xs sm:text-sm font-bold text-indigo-950 dark:text-indigo-100">
-            مترجم و روخوان هوشمند صوتی فارسی
+            مترجم و روخوان هوشمند صوتی فارسی (آفلاینِ اول)
             {contextTitle ? ` · ${contextTitle}` : ''}
           </span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {isPlaying && (
-            <span className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
+            <span className="text-[11px] font-bold text-sky-700 dark:text-sky-300">
               در حال پخش...
             </span>
           )}
@@ -227,9 +278,9 @@ export const GeminiTranslatorBox: React.FC<{
       </button>
 
       {expanded && (
-        <div className="border-t border-indigo-200/80 bg-white/90 p-3.5 sm:p-4 dark:border-indigo-900/60 dark:bg-slate-900/85 space-y-3">
+        <div className="border-t border-indigo-200/80 bg-white/95 p-3.5 sm:p-4 dark:border-indigo-900/60 dark:bg-slate-900/90 space-y-3">
           <p className="text-[11px] leading-6 text-slate-600 dark:text-slate-300">
-            هر اصطلاح یا متن انگلیسی و فارسی ICDL را وارد کنید تا ابتدا به فارسی روان ترجمه شده و سپس با صدای طبیعی فارسی خوانده شود (نیازمند اینترنت).
+            ترجمه فارسی تمام ۴۲ درس و بیش از ۳۰۰ اصطلاح تخصصی ICDL به‌صورت ۱۰۰٪ آفلاین و آنی نمایش داده می‌شود. هر صدای فارسی که آنلاین تولید شود نیز خودکار در حافظه گوشی (IndexedDB) ذخیره می‌شود تا دفعات بعدی بدون اینترنت پخش گردد.
           </p>
 
           <textarea
@@ -243,6 +294,15 @@ export const GeminiTranslatorBox: React.FC<{
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={handleInstantTranslateOnly}
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-1.5 text-xs font-bold text-sky-900 transition hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-100"
+            >
+              <Globe className="h-4 w-4" />
+              <span>ترجمه به فارسی</span>
+            </button>
+
+            <button
+              type="button"
               disabled={isBusy}
               onClick={() => void handleTranslateAndSpeak()}
               className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-indigo-700 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-indigo-800 disabled:opacity-60"
@@ -250,12 +310,12 @@ export const GeminiTranslatorBox: React.FC<{
               {isBusy ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>در حال ترجمه و ساخت صدای فارسی...</span>
+                  <span>در حال آماده‌سازی صدا...</span>
                 </>
               ) : (
                 <>
                   <Volume2 className="h-4 w-4" />
-                  <span>ترجمه و پخش صوتی به فارسی</span>
+                  <span>ترجمه و پخش صوتی</span>
                 </>
               )}
             </button>
@@ -267,29 +327,23 @@ export const GeminiTranslatorBox: React.FC<{
                   stopGeminiAudio();
                   setStatus('idle');
                 }}
-                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-800 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200"
+                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-sky-400 bg-sky-100 px-3 py-1.5 text-xs font-bold text-sky-950 hover:bg-sky-200 dark:border-sky-700 dark:bg-sky-900/70 dark:text-sky-100"
               >
                 <Square className="h-3.5 w-3.5 fill-current" />
                 <span>توقف پخش</span>
               </button>
             )}
-
-            {isPlaying && (
-              <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                در حال پخش صوتی با صدای طبیعی فارسی...
-              </span>
-            )}
           </div>
 
-          {errorMsg && (
-            <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs leading-6 text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
-              <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
-              <span>{errorMsg}</span>
+          {notice && (
+            <div className="flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs leading-6 text-sky-900 dark:border-sky-800/80 dark:bg-sky-950/45 dark:text-sky-100">
+              {getNoticeIcon(source)}
+              <span>{notice}</span>
             </div>
           )}
 
           {translatedText && (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 dark:border-emerald-900/60 dark:bg-emerald-950/30 space-y-2">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 dark:border-emerald-900/60 dark:bg-emerald-950/25 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200">
                   ترجمه روان و آموزشی فارسی:
@@ -303,7 +357,7 @@ export const GeminiTranslatorBox: React.FC<{
                   <span>{copied ? 'کپی شد' : 'کپی'}</span>
                 </button>
               </div>
-              <p className="text-xs sm:text-sm leading-7 text-slate-800 dark:text-slate-100">
+              <p className="text-sm sm:text-base font-medium leading-8 text-slate-900 dark:text-white">
                 {translatedText}
               </p>
             </div>
