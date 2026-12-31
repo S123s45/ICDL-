@@ -1,5 +1,6 @@
 import { getApps, initializeApp } from 'firebase/app';
 import {
+  Auth,
   GoogleAuthProvider,
   User,
   getAuth,
@@ -12,17 +13,59 @@ import firebaseConfig from '../../firebase-applet-config.json';
 
 export const SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
 
-const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-const auth = getAuth(app);
-
-const provider = new GoogleAuthProvider();
-for (const scope of SCOPES) {
-  provider.addScope(scope);
-}
-provider.setCustomParameters({ prompt: 'select_account' });
-
+let cachedAuth: Auth | null = null;
+let cachedProvider: GoogleAuthProvider | null = null;
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
+
+export function isOfflineOrRestrictedProtocol(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const proto = window.location.protocol;
+    return proto === 'file:' || proto === 'content:';
+  } catch {
+    return true;
+  }
+}
+
+export function isGapiLoaded(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Boolean((window as Window & { gapi?: unknown }).gapi);
+  } catch {
+    return false;
+  }
+}
+
+function getFirebaseAuthSafe(): Auth | null {
+  if (isOfflineOrRestrictedProtocol()) return null;
+  if (cachedAuth) return cachedAuth;
+  try {
+    const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
+    cachedAuth = getAuth(app);
+    return cachedAuth;
+  } catch (err) {
+    console.warn('Google Drive Auth skipped safely:', err);
+    return null;
+  }
+}
+
+function getGoogleProviderSafe(): GoogleAuthProvider | null {
+  if (isOfflineOrRestrictedProtocol()) return null;
+  if (cachedProvider) return cachedProvider;
+  try {
+    const p = new GoogleAuthProvider();
+    for (const scope of SCOPES) {
+      p.addScope(scope);
+    }
+    p.setCustomParameters({ prompt: 'select_account' });
+    cachedProvider = p;
+    return cachedProvider;
+  } catch (err) {
+    console.warn('Google Drive Provider skipped safely:', err);
+    return null;
+  }
+}
 
 export class DriveAuthExpiredError extends Error {
   constructor(message = 'نشست اتصال به Google Drive منقضی شده است. لطفاً دوباره با حساب گوگل وارد شوید.') {
@@ -121,6 +164,17 @@ export function initGoogleDriveAuth(
   onAuthSuccess?: (user: User, token: string) => void,
   onAuthFailure?: (redirectError?: unknown) => void
 ) {
+  if (isOfflineOrRestrictedProtocol() || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    if (onAuthFailure) onAuthFailure();
+    return () => {};
+  }
+
+  const auth = getFirebaseAuthSafe();
+  if (!auth) {
+    if (onAuthFailure) onAuthFailure();
+    return () => {};
+  }
+
   let active = true;
   let unsubscribeAuth: (() => void) | null = null;
 
@@ -135,27 +189,35 @@ export function initGoogleDriveAuth(
         }
       }
     } catch (err) {
-      if (active && onAuthFailure) {
+      const msg = err instanceof Error ? err.message : String(err || '');
+      if (msg.includes('getContext') || msg.includes('gapi') || isOfflineOrRestrictedProtocol()) {
+        console.warn('Google Drive redirect check skipped silently:', msg);
+      } else if (active && onAuthFailure) {
         onAuthFailure(err);
       }
     }
 
     if (!active) return;
 
-    unsubscribeAuth = onAuthStateChanged(auth, (user: User | null) => {
-      if (!active) return;
-      if (user) {
-        if (cachedAccessToken) {
-          if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
-        } else if (!isSigningIn) {
+    try {
+      unsubscribeAuth = onAuthStateChanged(auth, (user: User | null) => {
+        if (!active) return;
+        if (user) {
+          if (cachedAccessToken) {
+            if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
+          } else if (!isSigningIn) {
+            cachedAccessToken = null;
+            if (onAuthFailure) onAuthFailure();
+          }
+        } else {
           cachedAccessToken = null;
           if (onAuthFailure) onAuthFailure();
         }
-      } else {
-        cachedAccessToken = null;
-        if (onAuthFailure) onAuthFailure();
-      }
-    });
+      });
+    } catch (err) {
+      console.warn('Google Drive auth listener skipped silently:', err);
+      if (active && onAuthFailure) onAuthFailure();
+    }
   })();
 
   return () => {
@@ -165,6 +227,15 @@ export function initGoogleDriveAuth(
 }
 
 export async function googleDriveSignIn(): Promise<{ user: User; accessToken: string } | { redirected: true } | null> {
+  if (isOfflineOrRestrictedProtocol()) {
+    return null;
+  }
+  const auth = getFirebaseAuthSafe();
+  const provider = getGoogleProviderSafe();
+  if (!auth || !provider) {
+    return null;
+  }
+
   try {
     isSigningIn = true;
     const result = await signInWithPopup(auth, provider);
@@ -175,6 +246,12 @@ export async function googleDriveSignIn(): Promise<{ user: User; accessToken: st
     cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedAccessToken };
   } catch (err: unknown) {
+    const rawMsg = err instanceof Error ? err.message : String(err || '');
+    if (rawMsg.includes('getContext') || rawMsg.includes('gapi')) {
+      console.warn('Google Drive sign-in skipped silently due to missing gapi/getContext:', rawMsg);
+      return null;
+    }
+
     const code =
       typeof err === 'object' && err !== null && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
         ? (err as { code: string }).code
@@ -197,8 +274,14 @@ export async function googleDriveSignIn(): Promise<{ user: User; accessToken: st
 }
 
 export async function googleDriveSignOut(): Promise<void> {
-  await auth.signOut();
   cachedAccessToken = null;
+  const auth = getFirebaseAuthSafe();
+  if (!auth) return;
+  try {
+    await auth.signOut();
+  } catch (err) {
+    console.warn('Google Drive sign-out skipped silently:', err);
+  }
 }
 
 export function getGoogleDriveAccessToken(): string | null {

@@ -21,6 +21,7 @@ import {
   googleDriveSignIn,
   googleDriveSignOut,
   initGoogleDriveAuth,
+  isOfflineOrRestrictedProtocol,
   isRunningInIframe,
   isSafeHttpsUrl,
   listAppDriveHtmlFiles,
@@ -30,7 +31,7 @@ import { downloadStandaloneIndexHtml, getStandaloneHtmlPayload } from '../servic
 import { formatBytes, formatPersianDate, toPersianDigits } from '../utils/assets';
 
 export const GoogleDriveExportCard: React.FC = () => {
-  const isFileProtocol = typeof window !== 'undefined' && window.location.protocol === 'file:';
+  const isFileProtocol = isOfflineOrRestrictedProtocol();
 
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [needsAuth, setNeedsAuth] = useState(true);
